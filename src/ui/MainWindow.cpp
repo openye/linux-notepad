@@ -300,7 +300,70 @@ MainWindow::MainWindow()
     QSettings settings(QStringLiteral("linux-notepad"), QStringLiteral("linux-notepad"));
     restoreGeometry(settings.value("geometry").toByteArray());
 
-    newFile();
+    if (!restoreSession())
+        newFile();
+}
+
+void MainWindow::saveSession()
+{
+    QSettings st(QStringLiteral("linux-notepad"), QStringLiteral("linux-notepad"));
+    // 扁平存储：session/tabs = "类型|路径|行|列" 列表（路径中的 | 转义为 %）
+    QStringList entries;
+    for (int i = 0; i < tabs_->count(); ++i) {
+        QWidget *w = tabs_->widget(i);
+        if (auto *te = qobject_cast<TextEditor *>(w)) {
+            if (te->isFilterView || te->filePath.isEmpty())
+                continue;   // 过滤页是派生内容、未保存空文档：不恢复
+            const QString esc = QString(te->filePath).replace(QLatin1Char('|'), QLatin1Char('%'));
+            entries << QStringLiteral("E|%1|%2|%3")
+                           .arg(esc)
+                           .arg(te->textCursor().blockNumber())
+                           .arg(te->textCursor().positionInBlock());
+        } else if (auto *lv = qobject_cast<LogView *>(w)) {
+            const QString esc = QString(lv->filePath()).replace(QLatin1Char('|'), QLatin1Char('%'));
+            entries << QStringLiteral("L|%1|%2|0").arg(esc).arg(lv->cursorLine());
+        }
+    }
+    st.setValue("session/tabs", entries);
+    st.setValue("session/active", tabs_->currentIndex());
+}
+
+bool MainWindow::restoreSession()
+{
+    QSettings st(QStringLiteral("linux-notepad"), QStringLiteral("linux-notepad"));
+    const QStringList tabs = st.value("session/tabs").toStringList();
+    if (tabs.isEmpty())
+        return false;
+    restoring_ = true;
+    int restored = 0;
+    for (const QString &entry : tabs) {
+        const QStringList f = entry.split(QLatin1Char('|'));
+        if (f.size() != 4)
+            continue;
+        QString path = f.at(1);
+        path.replace(QLatin1Char('%'), QLatin1Char('|'));
+        if (!QFile::exists(path))
+            continue;   // 文件已删除/移动：跳过
+        const int line = f.at(2).toInt();
+        const int col = f.at(3).toInt();
+        if (f.at(0) == QLatin1String("L")) {
+            openLogView(path);
+            if (auto *lv = qobject_cast<LogView *>(tabs_->currentWidget()))
+                lv->gotoLine(line);
+        } else {
+            openFilePath(path);
+            if (auto *te = qobject_cast<TextEditor *>(tabs_->currentWidget()))
+                te->gotoAndSelect(line, col, 0);
+        }
+        ++restored;
+    }
+    restoring_ = false;
+    if (restored == 0)
+        return false;
+    const int active = st.value("session/active", 0).toInt();
+    tabs_->setCurrentIndex(qBound(0, active, tabs_->count() - 1));
+    statusBar()->showMessage(QStringLiteral("已恢复上次会话：%1 个文件").arg(restored), 4000);
+    return true;
 }
 
 void MainWindow::closeEvent(QCloseEvent *e)
@@ -319,6 +382,7 @@ void MainWindow::closeEvent(QCloseEvent *e)
     }
     QSettings settings(QStringLiteral("linux-notepad"), QStringLiteral("linux-notepad"));
     settings.setValue("geometry", saveGeometry());
+    saveSession();   // NPP/klogg 式：下次启动自动重开这些文件
     e->accept();
 }
 
@@ -690,6 +754,10 @@ void MainWindow::openFilePath(const QString &path)
     }
 
     const qint64 size = fi.size();
+    if (size > kLargeFileBytes && restoring_) {
+        openLogView(fi.absoluteFilePath());   // 会话恢复不弹窗，按安全默认走大文件视图
+        return;
+    }
     if (size > kLargeFileBytes) {
         // M4：大文件走 LogView（mmap+行索引，低内存），也可强制可编辑加载
         QMessageBox box(this);

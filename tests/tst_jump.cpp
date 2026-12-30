@@ -25,6 +25,10 @@ static int failures = 0;
 int main(int argc, char **argv)
 {
     qputenv("QT_QPA_PLATFORM", "offscreen");
+    // QSettings 隔离到临时目录，测试不污染用户真实配置
+    const QString cfg = QDir::temp().filePath(QStringLiteral("lnp-test-config"));
+    QDir().mkpath(cfg);
+    qputenv("XDG_CONFIG_HOME", cfg.toLocal8Bit());
     QApplication app(argc, argv);
     if (argc < 2) { qCritical() << "usage: tst_jump <file>"; return 2; }
 
@@ -206,6 +210,17 @@ int main(int argc, char **argv)
         FindDialog fd2;   // 新实例 = 模拟重启
         CHECK(fd2.findHistory().contains(QStringLiteral("ERROR")),
               "history persisted across instances (QSettings)");
+    }
+
+    // 12) 会话恢复：saveSession 后新实例（模拟重启）自动重开文件
+    w.saveSession();
+    {
+        MainWindow w2;   // 构造即 restoreSession
+        bool hasEditor = false;
+        for (auto *te : w2.findChildren<TextEditor *>())
+            if (te->filePath == filePath) hasEditor = true;
+        CHECK(hasEditor, "session restored editor tab");
+        CHECK(w2.findChild<LogView *>() != nullptr, "session restored logview tab");
     }
 
     qInfo().noquote() << (failures ? QStringLiteral("=== %1 FAILURES ===").arg(failures)

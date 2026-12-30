@@ -24,6 +24,10 @@ public:
     void openFilePath(const QString &path);
     void openLogViewFromCli(const QString &path) { openLogView(QFileInfo(path).absoluteFilePath()); }
 
+    // 会话恢复（NPP/klogg 式）：退出保存打开的文件+位置，启动自动重开
+    void saveSession();
+    bool restoreSession();
+
 protected:
     void closeEvent(QCloseEvent *e) override;
 
@@ -103,4 +107,5 @@ private:
     QLabel *eolLabel_;
     QTreeWidgetItem *activeSession_ = nullptr;
     int untitledCount_ = 0;
+    bool restoring_ = false;   // 恢复中：大文件不再弹询问，按上次模式直开
 };

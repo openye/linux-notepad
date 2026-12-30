@@ -1,5 +1,20 @@
 # Changelog
 
+## v0.1.1 — 2026-12-30
+
+### Added
+- **Session restore** (Notepad++/klogg style): on exit the app remembers open
+  files (editor + big-file view), cursor positions and the active tab; next
+  launch reopens everything automatically. Deleted files are skipped silently;
+  big files reopen straight into LogView without prompting. Filter-view tabs
+  (derived content) and unsaved blank buffers are not restored yet.
+- `docs/COMPARISON.md`: Geany vs klogg vs Linux Notepad feature matrix
+- DEB & RPM packaging scripts (self-contained Qt5 + ICU)
+
+### Fixed
+- deb: `/usr/bin/linux-notepad` launcher symlink was relative and resolved to
+  a nonexistent path (v0.1.0 deb asset replaced)
+
 ## v0.1.0 — 2026-12-30
 
 First release.

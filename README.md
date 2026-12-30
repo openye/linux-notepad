@@ -89,6 +89,8 @@ QT_QPA_PLATFORM=offscreen ./build/tst_jump samples/demo.log
   a 200 MB file (vs 500 MB+ loading into an editor)
 - **History**: search/replace history dropdown (dedup, newest-first, persisted via
   QSettings), open-by-path dialog with history (Ctrl+Shift+O, klogg-style)
+- **Session restore**: exit remembers open files (both view types), cursor
+  positions and active tab; next launch reopens them automatically
 
 ### Keyboard map (Notepad++ aligned)
 
