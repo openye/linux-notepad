@@ -1,0 +1,45 @@
+# Changelog
+
+## v0.1.0 — 2026-12-30
+
+First release.
+
+### Editor
+- Multi-tab editing, blank documents, undo, modified markers
+- Find/replace: regex (QRegularExpression/PCRE), capture-group replacement
+  (`\1..\9`, `\n\t\r`), wrap-around F3, modeless panel
+- Encoding detection (UTF-8 / UTF-8 BOM / GBK), EOL preservation (LF/CRLF/CR)
+- Line numbers, current-line highlight, no-wrap horizontal scrolling
+
+### Search results (the "never overwrite" model)
+- Every explicit search accumulates as a session node in the results tree
+- Per-match fragments color-coded by capture group (9-color cycle)
+- Session context menu: re-filter by regex, re-run (refresh positions), delete
+- Double-click / single-click jumps: tab switch, vertical centering, horizontal
+  scroll to the exact fragment, active selection highlight
+
+### Highlighting & marks
+- Whole-line match highlight + gutter marks
+- Bookmarks (Ctrl+F2, F2/Shift+F2, gutter click)
+- Select-a-word → instant highlight of all occurrences (Notepad++ style)
+- Persistent word highlights: 9 presets (Alt+1..9) or custom color (Ctrl+M),
+  paint-time matching so they survive edits (klogg QuickHighlighter design)
+- Marker position keeping across edits; stale sessions auto-rerun on click,
+  re-located by content
+
+### Big files
+- `LogView`: mmap + line-end offset index, ~120 MB RSS for a 200 MB file
+- Cancellable progress search, paint-time highlighting, gutter bookmarks
+- `--logview` CLI flag; open-by-path dialog with history (Ctrl+Shift+O)
+
+### History
+- Search/replace history dropdowns, dedup + newest-first, persisted (QSettings)
+
+### Quality
+- 34-assertion offscreen regression suite (`tst_jump`)
+- AppImage packaging script (self-contained Qt 5.15 + ICU)
+
+### Known limitations
+- LogView is read-only (export filter results to an editable tab to edit)
+- Big-file search is single-threaded (no Hyperscan/multi-worker yet)
+- No tail -f live mode, syntax highlighting, or split view yet

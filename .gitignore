@@ -1,0 +1,9 @@
+build/
+dist/
+third_party/
+samples/big.log
+*.zip
+*.user
+.cmake/
+.qmake.stash
+Makefile
