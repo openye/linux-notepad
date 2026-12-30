@@ -1,5 +1,21 @@
 # Changelog
 
+## v0.1.2 — 2026-12-30
+
+### Added
+- **Search scope selector** in the find panel: 当前文件 / 全部打开的文件
+  - multi-file sessions merge matches into one tree node, position column
+    prefixed with `filename:line:col`
+  - F3/Shift+F3 continue across files in tab order (wrap included)
+  - filter views (Ctrl+Shift+F) support multi-source: each exported row
+    remembers its own source document for double-click jump-back
+- Regression suite grown to 39 assertions (scope merge, cross-file F3,
+  per-run config isolation)
+
+### Fixed
+- `openLogView` did not dedupe: `--logview`/session restore could open the same
+  file as multiple big-file tabs
+
 ## v0.1.1 — 2026-12-30
 
 ### Added

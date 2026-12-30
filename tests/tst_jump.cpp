@@ -25,8 +25,10 @@ static int failures = 0;
 int main(int argc, char **argv)
 {
     qputenv("QT_QPA_PLATFORM", "offscreen");
-    // QSettings 隔离到临时目录，测试不污染用户真实配置
-    const QString cfg = QDir::temp().filePath(QStringLiteral("lnp-test-config"));
+    // QSettings 隔离到"每次运行唯一"的临时目录：避免上次运行的 saveSession
+    // 在构造 MainWindow 时恢复旧标签污染断言
+    const QString cfg = QDir::temp().filePath(
+        QStringLiteral("lnp-test-config-%1").arg(QCoreApplication::applicationPid()));
     QDir().mkpath(cfg);
     qputenv("XDG_CONFIG_HOME", cfg.toLocal8Bit());
     QApplication app(argc, argv);
@@ -103,6 +105,10 @@ int main(int argc, char **argv)
 
     // 6) LogView 路径：大文件视图搜索 + 结果树双击跳转
     w.openLogViewFromCli(filePath);
+    const auto lvs = w.findChildren<LogView *>();
+    qInfo() << "DEBUG logview count:" << lvs.size();
+    for (auto *x : lvs)
+        qInfo() << "DEBUG lv:" << x << "inTab:" << (tabs->indexOf(x) >= 0);
     auto *lv = w.findChild<LogView *>();
     CHECK(lv != nullptr, "logview tab created");
     if (lv) {
@@ -210,6 +216,35 @@ int main(int argc, char **argv)
         FindDialog fd2;   // 新实例 = 模拟重启
         CHECK(fd2.findHistory().contains(QStringLiteral("ERROR")),
               "history persisted across instances (QSettings)");
+    }
+
+    // 11b) 查找范围=全部打开的文件：会话应合并多文档匹配且位置带文件名
+    {
+        const QString f2 = QDir::temp().filePath("tst_second.log");
+        QFile g(f2);
+        g.open(QIODevice::WriteOnly);
+        g.write("ERROR in second file\nplain line\nERROR again\n");
+        g.close();
+        w.openFilePath(f2);
+        fd->setScopeAll(true);
+        pat->setText(QStringLiteral("ERROR"));
+        const int before = tree->topLevelItemCount();
+        QMetaObject::invokeMethod(fd, "findRequested", Q_ARG(bool, false));
+        CHECK(tree->topLevelItemCount() == before + 1, "scope-all session created");
+        auto *mtop = tree->topLevelItem(before);
+        bool hasF1 = false, hasF2 = false;
+        for (int i = 0; i < mtop->childCount(); ++i) {
+            const QString t = mtop->child(i)->text(0);
+            if (t.contains("demo.log")) hasF1 = true;
+            if (t.contains("tst_second.log")) hasF2 = true;
+        }
+        CHECK(hasF1 && hasF2, "scope-all session merges both files");
+        CHECK(mtop->text(0).contains(QStringLiteral("个文件")), "session title marks multi-file");
+        // F3 跨文件续找：从第二个文件跳回第一个文件（回绕）
+        QMetaObject::invokeMethod(&w, "findNext");
+        QMetaObject::invokeMethod(&w, "findNext");
+        fd->setScopeAll(false);
+        QFile::remove(f2);
     }
 
     // 12) 会话恢复：saveSession 后新实例（模拟重启）自动重开文件

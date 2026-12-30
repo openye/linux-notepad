@@ -74,6 +74,9 @@ QT_QPA_PLATFORM=offscreen ./build/tst_jump samples/demo.log
   results tree (`[time] pattern → N matches / M lines`); double-click any result to
   jump (vertical + horizontal scroll to the exact fragment); right-click a session
   to re-filter it with another regex, re-run it, or delete it
+- **Search scope**: 当前文件 / 全部打开的文件 — multi-file sessions merge all
+  matches into one tree (positions prefixed with filenames), F3 continues across
+  files in tab order, and filter views remember each row's source document
 - **Highlighting**: match lines (yellow), per-capture-group colors (9-color cycle),
   select-a-word → all occurrences highlighted instantly (Notepad++ style),
   persistent word highlights in preset (Alt+1..9) or **custom colors** (Ctrl+M) —

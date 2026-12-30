@@ -20,6 +20,8 @@ public:
     bool caseSensitive() const;
     bool wholeWord() const;
     bool backward() const;
+    bool scopeAll() const;                 // 查找范围：全部打开的文件
+    void setScopeAll(bool all);            // 测试/程序化设置
     void setPatternText(const QString &text);
     QStringList findHistory() const;
     // 每次打开都聚焦查找框并全选（Notepad++ 行为；也避免焦点残留在复选框上）
@@ -41,6 +43,7 @@ private:
 
     QComboBox *findCombo_;
     QComboBox *replaceCombo_;
+    QComboBox *scopeCombo_;
     QCheckBox *regexBox_;
     QCheckBox *caseBox_;
     QCheckBox *wordBox_;

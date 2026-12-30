@@ -52,6 +52,17 @@ FindDialog::FindDialog(QWidget *parent) : QDialog(parent)
     grid->addWidget(replaceCombo_, 1, 1);
     root->addLayout(grid);
 
+    auto *scopeRow = new QHBoxLayout;
+    scopeRow->addWidget(new QLabel(QStringLiteral("查找范围(&S):")));
+    scopeCombo_ = new QComboBox;
+    scopeCombo_->addItems({QStringLiteral("当前文件"),
+                           QStringLiteral("全部打开的文件")});
+    scopeCombo_->setToolTip(QStringLiteral("“全部打开的文件”会跨所有标签页搜索，"
+                                           "结果合并进同一个会话（位置列带文件名），F3 跨文件续找"));
+    scopeRow->addWidget(scopeCombo_, 1);
+    scopeRow->addStretch();
+    root->addLayout(scopeRow);
+
     auto *opts = new QHBoxLayout;
     regexBox_ = new QCheckBox(QStringLiteral("正则表达式(&X)"));
     caseBox_ = new QCheckBox(QStringLiteral("区分大小写(&C)"));
@@ -163,6 +174,8 @@ bool FindDialog::useRegex() const { return regexBox_->isChecked(); }
 bool FindDialog::caseSensitive() const { return caseBox_->isChecked(); }
 bool FindDialog::wholeWord() const { return wordBox_->isChecked(); }
 bool FindDialog::backward() const { return backBox_->isChecked(); }
+bool FindDialog::scopeAll() const { return scopeCombo_->currentIndex() == 1; }
+void FindDialog::setScopeAll(bool all) { scopeCombo_->setCurrentIndex(all ? 1 : 0); }
 
 QStringList FindDialog::findHistory() const
 {

@@ -73,6 +73,8 @@ private slots:
 private:
     TextEditor *currentEditor() const;
     QObject *currentDoc() const;             // TextEditor 或 LogView
+    QVector<QObject *> allDocs() const;      // 所有打开的文档标签
+    void navigateWithinSession(bool backward);
     TextEditor *addEditorTab();
     void openLogView(const QString &path);
     int tabIndexOf(const TextEditor *ed) const;
@@ -89,11 +91,12 @@ private:
     QVector<MatchRec> scanMatches(QObject *doc, const QRegularExpression &re) const;
     QTreeWidgetItem *addSessionNode(const QString &patternDesc, const QString &pattern,
                                     int flags, const QString &fileName,
-                                    const QVector<MatchRec> &matches, bool truncated);
+                                    const QVector<MatchRec> &matches, bool truncated,
+                                    bool showFile);
     void markSessionsStale(TextEditor *ed);
     void rerunSession(QTreeWidgetItem *top);
     void fillSessionChildren(QTreeWidgetItem *top, const QString &fileName,
-                             const QVector<MatchRec> &matches, bool truncated);
+                             const QVector<MatchRec> &matches, bool truncated, bool showFile);
     void jumpTo(const MatchRec &m);
     bool anyDirty() const;
 

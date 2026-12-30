@@ -551,35 +551,48 @@ void MainWindow::createFilterView()
         return;
     }
 
-    const int total = docLineCount(doc);
-    // 统一扫描：LogView 会带进度框且可取消
-    const QVector<MatchRec> matches = scanMatches(doc, re);
+    // 查找范围：当前文件 / 全部打开的文件（多源过滤页，每行记住自己的源文档）
+    const QVector<QObject *> docs = findDlg_->scopeAll() ? allDocs()
+                                                         : QVector<QObject *>{doc};
+    const bool multi = docs.size() > 1;
+    int total = 0;
+    for (QObject *d : docs)
+        total += docLineCount(d);
+    QVector<MatchRec> matches;
+    for (QObject *d : docs)
+        matches += scanMatches(d, re);
 
     QStringList kept;
     QVector<int> srcLines;
-    int last = -1;
+    QVector<QPointer<QObject>> srcDocs;
+    QObject *lastDoc = nullptr;
+    int lastLine = -1;
     qint64 bytes = 0;
     bool capped = false;
     for (const MatchRec &m : matches) {
-        if (m.line == last)
-            continue;
-        last = m.line;
+        if (m.doc == lastDoc && m.line == lastLine)
+            continue;   // 同一行多处匹配只导出一次
+        lastDoc = m.doc;
+        lastLine = m.line;
         if (kept.size() >= 500000 || bytes > 150LL * 1024 * 1024) {  // 可编辑页容量上限
             capped = true;
             break;
         }
-        const QString t = docLineText(doc, m.line);
+        const QString t = docLineText(m.doc, m.line);
         bytes += t.size() * 2;
         kept.append(t);
         srcLines.append(m.line);
+        srcDocs.append(m.doc);
     }
 
     auto *view = addEditorTab();
     view->setPlainText(kept.join(QLatin1Char('\n')));
     view->isFilterView = true;
-    view->filterSourceDoc = doc;
+    view->filterSourceDocs = srcDocs;
     view->filterSourceLines = srcLines;
-    view->titleOverride = QStringLiteral("◇过滤[%1] ← %2").arg(pattern, docName(doc));
+    view->titleOverride = QStringLiteral("◇过滤[%1] ← %2")
+                              .arg(pattern, multi ? QStringLiteral("%1 个文件").arg(docs.size())
+                                                  : docName(doc));
     if (view->titleOverride.size() > 48)
         view->titleOverride = view->titleOverride.left(45) + QStringLiteral("…");
     view->document()->setModified(false);
@@ -599,12 +612,14 @@ void MainWindow::jumpToFilterSource(TextEditor *view, int line)
 {
     if (!view->isFilterView || line < 0 || line >= view->filterSourceLines.size())
         return;
-    if (!view->filterSourceDoc) {
+    QObject *src = line < view->filterSourceDocs.size() ? view->filterSourceDocs.at(line).data()
+                                                        : nullptr;
+    if (!src) {
         statusBar()->showMessage(QStringLiteral("源文档已关闭，无法跳转"), 3000);
         return;
     }
     MatchRec m;
-    m.doc = view->filterSourceDoc;
+    m.doc = src;
     m.line = view->filterSourceLines.at(line);
     jumpTo(m);
 }
@@ -708,6 +723,16 @@ void MainWindow::gotoLineDialog()
 
 void MainWindow::openLogView(const QString &path)
 {
+    // 去重：同路径已以大文件视图打开则激活（与 openFilePath 一致；
+    // 否则 --logview 重复调用/会话恢复会产生多个同文件标签）
+    for (int i = 0; i < tabs_->count(); ++i) {
+        if (auto *exist = qobject_cast<LogView *>(tabs_->widget(i))) {
+            if (exist->filePath() == path) {
+                tabs_->setCurrentIndex(i);
+                return;
+            }
+        }
+    }
     auto *lv = new LogView;
     tabs_->addTab(lv, QFileInfo(path).fileName());
     tabs_->setCurrentWidget(lv);
@@ -970,19 +995,25 @@ QVector<MatchRec> MainWindow::scanMatches(QObject *doc, const QRegularExpression
 }
 
 void MainWindow::fillSessionChildren(QTreeWidgetItem *top, const QString &fileName,
-                                     const QVector<MatchRec> &matches, bool truncated)
+                                     const QVector<MatchRec> &matches, bool truncated,
+                                     bool showFile)
 {
+    Q_UNUSED(fileName)
     const int shown = qMin(matches.size(), kMaxChildren);
     int maxChars = 0;
     for (int i = 0; i < shown; ++i) {
         const MatchRec &m = matches.at(i);
         auto *child = new QTreeWidgetItem(top);
-        // 只显示内容；行:列放 tooltip（按你的反馈去掉了 行:列 列）
-        child->setText(0, m.preview);
-        child->setToolTip(0, QStringLiteral("行 %1，列 %2\n%3")
+        // 单文件：只显示内容（行:列在 tooltip）；跨文件会话：内容前带 文件名:行:列
+        const QString pos = showFile
+            ? QStringLiteral("%1:%2:%3  ").arg(docName(m.doc.data())).arg(m.line + 1).arg(m.col + 1)
+            : QString();
+        child->setText(0, pos + m.preview);
+        child->setToolTip(0, QStringLiteral("%1行 %2，列 %3\n%4")
+                                 .arg(showFile ? docName(m.doc.data()) + QStringLiteral("  ") : QString())
                                  .arg(m.line + 1).arg(m.col + 1).arg(m.preview));
         child->setData(0, Qt::UserRole, QVariant::fromValue(m));
-        maxChars = qMax(maxChars, int(m.preview.length()));
+        maxChars = qMax(maxChars, int(child->text(0).length()));
     }
     // 列宽自适应最长行（等宽字体估算），配合横向滚动条可看全部被挡内容
     const int charW = qMax(1, resultsTree_->fontMetrics().horizontalAdvance(QLatin1Char('9')));
@@ -997,7 +1028,8 @@ void MainWindow::fillSessionChildren(QTreeWidgetItem *top, const QString &fileNa
 
 QTreeWidgetItem *MainWindow::addSessionNode(const QString &patternDesc, const QString &pattern,
                                             int flags, const QString &fileName,
-                                            const QVector<MatchRec> &matches, bool truncated)
+                                            const QVector<MatchRec> &matches, bool truncated,
+                                            bool showFile)
 {
     int lines = 0;
     for (int i = 0; i < matches.size(); ++i)
@@ -1014,7 +1046,8 @@ QTreeWidgetItem *MainWindow::addSessionNode(const QString &patternDesc, const QS
     top->setData(0, Qt::UserRole + 3, flags);
     top->setData(0, Qt::UserRole + 4, false);     // stale 标记
     top->setData(0, Qt::UserRole + 5, title);
-    fillSessionChildren(top, fileName, matches, truncated);
+    top->setData(0, Qt::UserRole + 6, showFile);  // 跨文件会话：位置带文件名
+    fillSessionChildren(top, fileName, matches, truncated, showFile);
     top->setExpanded(matches.size() <= 200);
     resultsTree_->scrollToItem(top);
     return top;
@@ -1059,13 +1092,24 @@ void MainWindow::rerunSession(QTreeWidgetItem *top)
         QMessageBox::warning(this, QStringLiteral("重跑会话"), err);
         return;
     }
-    const QVector<MatchRec> matches = scanMatches(doc, re);
+    const bool scopeAll = flags & 8;
+    QVector<QObject *> docs;
+    if (scopeAll)
+        docs = allDocs();
+    else
+        docs = {doc};
+    QVector<MatchRec> matches;
+    for (QObject *d : docs)
+        matches += scanMatches(d, re);
     int lines = 0;
     for (int i = 0; i < matches.size(); ++i)
         if (i == 0 || matches.at(i).line != matches.at(i - 1).line)
             ++lines;
     qDeleteAll(top->takeChildren());
-    fillSessionChildren(top, docName(doc), matches, matches.size() >= kMaxMatches);
+    const bool showFile = top->data(0, Qt::UserRole + 6).toBool();
+    fillSessionChildren(top, showFile ? QStringLiteral("%1 个文件").arg(docs.size())
+                                      : docName(doc),
+                        matches, matches.size() >= kMaxMatches, showFile);
     top->setText(0, QStringLiteral("%1  →重跑: %2 处 / %3 行 ✓")
                        .arg(top->data(0, Qt::UserRole + 5).toString())
                        .arg(matches.size()).arg(lines));
@@ -1104,7 +1148,8 @@ void MainWindow::refilterSession(QTreeWidgetItem *top)
             kept.append(m);
     }
     qDeleteAll(top->takeChildren());
-    fillSessionChildren(top, top->data(0, Qt::UserRole + 1).toString(), kept, false);
+    fillSessionChildren(top, top->data(0, Qt::UserRole + 1).toString(), kept, false,
+                        top->data(0, Qt::UserRole + 6).toBool());
     top->setText(0, QStringLiteral("%1  →再过滤[%2] 保留 %3 处").arg(top->text(0), pat)
                        .arg(kept.size()));
     top->setExpanded(true);
@@ -1162,6 +1207,87 @@ void MainWindow::clearColorLabels()
     }
 }
 
+QVector<QObject *> MainWindow::allDocs() const
+{
+    QVector<QObject *> out;
+    for (int i = 0; i < tabs_->count(); ++i) {
+        QWidget *w = tabs_->widget(i);
+        if (qobject_cast<TextEditor *>(w) || qobject_cast<LogView *>(w))
+            out.append(w);
+    }
+    return out;
+}
+
+// 跨文件位置比较：(文档顺序, 行, 列)
+static bool matchAfter(const MatchRec &m, int docIdx, int line, int col,
+                       const QVector<QObject *> &order)
+{
+    const int di = order.indexOf(m.doc.data());
+    if (di != docIdx)
+        return di > docIdx;
+    if (m.line != line)
+        return m.line > line;
+    return m.col >= col;
+}
+
+static bool matchBefore(const MatchRec &m, int docIdx, int line, int col,
+                        const QVector<QObject *> &order)
+{
+    const int di = order.indexOf(m.doc.data());
+    if (di != docIdx)
+        return di < docIdx;
+    if (m.line != line)
+        return m.line < line;
+    return m.col < col;
+}
+
+void MainWindow::navigateWithinSession(bool backward)
+{
+    QVector<MatchRec> ms;
+    for (int i = 0; i < activeSession_->childCount(); ++i) {
+        MatchRec m = qvariant_cast<MatchRec>(activeSession_->child(i)->data(0, Qt::UserRole));
+        if (m.line >= 0 && m.doc)
+            ms.append(m);
+    }
+    if (ms.isEmpty()) {
+        activeSession_ = nullptr;
+        doFind(backward, true);
+        return;
+    }
+    QVector<QObject *> order;
+    for (const MatchRec &m : ms)
+        if (!order.contains(m.doc.data()))
+            order.append(m.doc.data());
+
+    QObject *doc = currentDoc();
+    const int curDocIdx = order.indexOf(doc);
+    if (curDocIdx < 0) {   // 当前标签不属于该会话：从头/尾进入
+        jumpTo(backward ? ms.last() : ms.first());
+        return;
+    }
+    int curLine = 0, curCol = 0;
+    if (auto *te = qobject_cast<TextEditor *>(doc)) {
+        QTextCursor c = te->textCursor();
+        QTextCursor probe = c;
+        probe.setPosition(backward ? c.selectionStart() : c.selectionEnd());
+        curLine = probe.blockNumber();
+        curCol = probe.positionInBlock();
+    } else if (auto *lv = qobject_cast<LogView *>(doc)) {
+        curLine = lv->cursorLine();
+    }
+    int pick = -1;
+    if (!backward) {
+        for (int i = 0; i < ms.size(); ++i)
+            if (matchAfter(ms.at(i), curDocIdx, curLine, curCol, order)) { pick = i; break; }
+        if (pick < 0) pick = 0;
+    } else {
+        for (int i = ms.size() - 1; i >= 0; --i)
+            if (matchBefore(ms.at(i), curDocIdx, curLine, curCol, order)) { pick = i; break; }
+        if (pick < 0) pick = ms.size() - 1;
+    }
+    jumpTo(ms.at(pick));
+}
+
 void MainWindow::doFind(bool backward, bool newSession)
 {
     QObject *doc = currentDoc();
@@ -1179,31 +1305,56 @@ void MainWindow::doFind(bool backward, bool newSession)
         return;
     }
 
-    QVector<MatchRec> matches = scanMatches(doc, re);
+    // F3/Shift+F3：在现有会话内续找（跨文件也连续）
+    if (!newSession && activeSession_) {
+        navigateWithinSession(backward);
+        return;
+    }
+
+    // 查找范围：当前文件 / 全部打开的文件
+    const QVector<QObject *> docs = findDlg_->scopeAll() ? allDocs()
+                                                         : QVector<QObject *>{doc};
+    const bool multi = docs.size() > 1;
+    QVector<MatchRec> matches;
+    for (QObject *d : docs)
+        matches += scanMatches(d, re);
     const bool truncated = matches.size() >= kMaxMatches;
 
     if (newSession || !activeSession_) {
         const bool rx = findDlg_->useRegex(), cs = findDlg_->caseSensitive(),
                      ww = findDlg_->wholeWord();
-        const QString desc = QStringLiteral("\"%1\" %2")
+        const QString desc = QStringLiteral("\"%1\" %2%3")
                                  .arg(pattern,
                                       QStringLiteral("[%1%2%3]")
                                           .arg(rx ? QStringLiteral("regex") : QStringLiteral("文本"))
                                           .arg(cs ? QStringLiteral(" 大小写") : QString())
-                                          .arg(ww ? QStringLiteral(" 全词") : QString()));
-        const int flags = (rx ? 1 : 0) | (cs ? 2 : 0) | (ww ? 4 : 0);
-        activeSession_ = addSessionNode(desc, pattern, flags, docName(doc), matches, truncated);
+                                          .arg(ww ? QStringLiteral(" 全词") : QString()))
+                                 .arg(multi ? QStringLiteral(" @%1个文件").arg(docs.size()) : QString());
+        const int flags = (rx ? 1 : 0) | (cs ? 2 : 0) | (ww ? 4 : 0) | (multi ? 8 : 0);
+        activeSession_ = addSessionNode(desc, pattern, flags,
+                                        multi ? QStringLiteral("%1 个文件").arg(docs.size())
+                                              : docName(doc),
+                                        matches, truncated, multi);
     }
 
-    docSetHits(doc, matches);
+    // 每个文档各自设置高亮
+    for (QObject *d : docs) {
+        QVector<MatchRec> sub;
+        for (const MatchRec &m : matches)
+            if (m.doc == d)
+                sub.append(m);
+        docSetHits(d, sub);
+    }
 
     if (matches.isEmpty()) {
-        statusBar()->showMessage(QStringLiteral("无匹配"), 3000);
+        statusBar()->showMessage(multi ? QStringLiteral("全部打开的文件中无匹配")
+                                       : QStringLiteral("无匹配"), 3000);
         return;
     }
     const int nGroups = matches.first().groups.size();
 
-    // 从当前光标（选区末端）向前/向后找下一个，循环回绕
+    // 从当前光标（选区末端）向前/向后找下一个；跨文件按标签顺序，循环回绕
+    const int curDocIdx = docs.indexOf(doc);
     int curLine = 0, curCol = 0;
     if (auto *te = qobject_cast<TextEditor *>(doc)) {
         QTextCursor c = te->textCursor();
@@ -1217,20 +1368,17 @@ void MainWindow::doFind(bool backward, bool newSession)
 
     int pick = -1;
     if (!backward) {
-        for (int i = 0; i < matches.size(); ++i) {
-            const MatchRec &m = matches.at(i);
-            if (m.line > curLine || (m.line == curLine && m.col >= curCol)) { pick = i; break; }
-        }
+        for (int i = 0; i < matches.size(); ++i)
+            if (matchAfter(matches.at(i), curDocIdx, curLine, curCol, docs)) { pick = i; break; }
         if (pick < 0) pick = 0;  // 回绕
     } else {
-        for (int i = matches.size() - 1; i >= 0; --i) {
-            const MatchRec &m = matches.at(i);
-            if (m.line < curLine || (m.line == curLine && m.col < curCol)) { pick = i; break; }
-        }
+        for (int i = matches.size() - 1; i >= 0; --i)
+            if (matchBefore(matches.at(i), curDocIdx, curLine, curCol, docs)) { pick = i; break; }
         if (pick < 0) pick = matches.size() - 1;  // 回绕
     }
     jumpTo(matches.at(pick));
-    statusBar()->showMessage(QStringLiteral("共 %1 处匹配%2，已加入结果面板（不会覆盖旧结果）%3")
+    statusBar()->showMessage(QStringLiteral("%1共 %2 处匹配%3，已加入结果面板（不会覆盖旧结果）%4")
+                                 .arg(multi ? QStringLiteral("全部打开的文件：") : QString())
                                  .arg(matches.size())
                                  .arg(truncated ? QStringLiteral("（已达上限）") : QString())
                                  .arg(nGroups > 0 ? QStringLiteral("｜检测到 %1 个捕获组，按组号循环 9 色区分")
@@ -1570,7 +1718,7 @@ void MainWindow::prevBookmark() { gotoBookmark(false); }
 
 void MainWindow::onCurrentTabChanged(int)
 {
-    activeSession_ = nullptr;
+    // 注意：不清 activeSession_——跨文件会话的 F3 需要在标签间连续续找
     updateStatusBar();
     updateTitle();
 }

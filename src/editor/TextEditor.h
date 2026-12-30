@@ -53,8 +53,8 @@ public:
 
     // ---- 过滤视图（借鉴 klogg ClippedView：过滤结果是可编辑文档，行号可映射回原文）----
     bool isFilterView = false;
-    QPointer<QObject> filterSourceDoc;         // 源文档：TextEditor 或 LogView（可能已关闭）
-    QVector<int> filterSourceLines;            // 本视图行号 -> 源文档行号
+    QVector<QPointer<QObject>> filterSourceDocs;  // 每行的源文档（支持跨文件过滤）
+    QVector<int> filterSourceLines;               // 本视图行号 -> 源文档行号
     QString titleOverride;                     // 标签页显示名（过滤视图用）
 
 signals:
