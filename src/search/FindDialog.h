@@ -44,7 +44,7 @@ private:
 
     QComboBox *findCombo_;
     QComboBox *replaceCombo_;
-    QComboBox *scopeCombo_;
+    bool scopeAll_ = false;   // 由"在当前文档中/在所有打开的文档中"按钮设定（粘性）
     QCheckBox *regexBox_;
     QCheckBox *caseBox_;
     QCheckBox *wordBox_;

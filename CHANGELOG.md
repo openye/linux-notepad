@@ -1,5 +1,15 @@
 # Changelog
 
+## v0.1.4 — 2026-12-31
+
+### Changed
+- **Find panel layout (Geany/Notepad++ style)**: the scope dropdown is replaced
+  by an explicit "查找全部" button group —
+  **[在当前文档中] [在所有打开的文档中] [保留结果为新页]**.
+  Clicking triggers the search immediately and the chosen scope sticks
+  (subsequent Enter / F3 / keep-results reuse it); the active scope button is
+  visually highlighted.
+
 ## v0.1.3 — 2026-12-31
 
 ### Added
