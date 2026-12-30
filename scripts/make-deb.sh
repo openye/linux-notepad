@@ -47,7 +47,7 @@ export QT_PLUGIN_PATH="$HERE/plugins${QT_PLUGIN_PATH:+:$QT_PLUGIN_PATH}"
 exec "$HERE/bin/linux-notepad" "$@"
 EOF
 chmod +x "$PKG/opt/$APP/run.sh"
-ln -s "../opt/$APP/run.sh" "$PKG/usr/bin/$APP"
+ln -s "/opt/$APP/run.sh" "$PKG/usr/bin/$APP"   # 必须绝对路径：相对 ../opt 从 /usr/bin 解析会指向 /usr/opt
 
 # desktop + icon + docs
 cat > "$PKG/usr/share/applications/$APP.desktop" <<EOF
