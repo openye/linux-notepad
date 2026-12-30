@@ -247,6 +247,17 @@ int main(int argc, char **argv)
         QFile::remove(f2);
     }
 
+    // 11c) 清除：结果面板全部会话 / 下拉搜索历史
+    CHECK(tree->topLevelItemCount() > 0, "sessions exist before clear");
+    QMetaObject::invokeMethod(&w, "clearResults");
+    CHECK(tree->topLevelItemCount() == 0, "clear-all removes every session");
+    fd->clearHistory();
+    CHECK(fd->findHistory().isEmpty(), "dropdown history cleared");
+    {
+        FindDialog fd3;   // 新实例 = 模拟重启，持久化历史也应已清空
+        CHECK(fd3.findHistory().isEmpty(), "history cleared in settings too");
+    }
+
     // 12) 会话恢复：saveSession 后新实例（模拟重启）自动重开文件
     w.saveSession();
     {

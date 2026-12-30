@@ -229,6 +229,7 @@ MainWindow::MainWindow()
     labelMenu->addAction(QStringLiteral("清除词级高亮"), this, &MainWindow::clearColorLabels);
     searchMenu->addSeparator();
     searchMenu->addAction(QStringLiteral("清空结果面板"), this, &MainWindow::clearResults);
+    searchMenu->addAction(QStringLiteral("清除搜索历史（下拉记录）"), findDlg_, &FindDialog::clearHistory);
     searchMenu->addSeparator();
     searchMenu->addAction(QStringLiteral("切换书签(&B)"), this, &MainWindow::toggleBookmark, QKeySequence(Qt::CTRL | Qt::Key_F2));
     searchMenu->addAction(QStringLiteral("下一个书签"), this, &MainWindow::nextBookmark, QKeySequence(Qt::Key_F2));
@@ -266,35 +267,55 @@ MainWindow::MainWindow()
     // 单击也跳转（klogg 行为）：避免双击被 WM/触摸板拆成两次单击时"没反应"
     connect(resultsTree_, &QTreeWidget::itemClicked, this, &MainWindow::onResultItem);
 
-    // 结果树右键：复制整行 / 删除会话
+    // 结果树右键：复制整行 / 会话操作 / 清除所有搜索结果
     resultsTree_->setContextMenuPolicy(Qt::CustomContextMenu);
     connect(resultsTree_, &QTreeWidget::customContextMenuRequested, this,
             [this](const QPoint &pos) {
                 QTreeWidgetItem *item = resultsTree_->itemAt(pos);
-                if (!item)
-                    return;
                 QMenu menu(this);
-                if (item->parent()) {
-                    menu.addAction(QStringLiteral("复制整行"), [this, item] {
-                        MatchRec m = qvariant_cast<MatchRec>(item->data(0, Qt::UserRole));
-                        if (!m.preview.isEmpty() || m.line >= 0)
-                            QApplication::clipboard()->setText(m.preview);
-                    });
-                } else {
-                    menu.addAction(QStringLiteral("用正则再过滤本会话…"), [this, item] {
-                        refilterSession(item);
-                    });
-                    menu.addAction(QStringLiteral("重新搜索此会话（更新位置）"), [this, item] {
-                        rerunSession(item);
+                if (item) {
+                    if (item->parent()) {
+                        menu.addAction(QStringLiteral("复制整行"), [this, item] {
+                            MatchRec m = qvariant_cast<MatchRec>(item->data(0, Qt::UserRole));
+                            if (!m.preview.isEmpty() || m.line >= 0)
+                                QApplication::clipboard()->setText(m.preview);
+                        });
+                    } else {
+                        menu.addAction(QStringLiteral("用正则再过滤本会话…"), [this, item] {
+                            refilterSession(item);
+                        });
+                        menu.addAction(QStringLiteral("重新搜索此会话（更新位置）"), [this, item] {
+                            rerunSession(item);
+                        });
+                    }
+                    menu.addAction(QStringLiteral("删除此会话"), [this, item] {
+                        QTreeWidgetItem *top = item->parent() ? item->parent() : item;
+                        if (top == activeSession_)
+                            activeSession_ = nullptr;
+                        delete top;
                     });
                 }
-                menu.addAction(QStringLiteral("删除此会话"), [this, item] {
-                    QTreeWidgetItem *top = item->parent() ? item->parent() : item;
-                    if (top == activeSession_)
-                        activeSession_ = nullptr;
-                    delete top;
-                });
-                menu.exec(resultsTree_->mapToGlobal(pos));
+                const int n = resultsTree_->topLevelItemCount();
+                if (n > 0) {
+                    if (item)
+                        menu.addSeparator();
+                    menu.addAction(QStringLiteral("清除所有搜索结果（%1 个会话）").arg(n),
+                                   [this, n] {
+                                       if (QMessageBox::question(
+                                               this, QStringLiteral("清除所有搜索结果"),
+                                               QStringLiteral("确定删除全部 %1 个搜索会话？"
+                                                                "（只清结果面板，不影响文档与高亮）")
+                                                   .arg(n),
+                                               QMessageBox::Yes | QMessageBox::No)
+                                           != QMessageBox::Yes)
+                                           return;
+                                       clearResults();
+                                       statusBar()->showMessage(
+                                           QStringLiteral("已清除 %1 个搜索会话").arg(n), 3000);
+                                   });
+                }
+                if (!menu.isEmpty())
+                    menu.exec(resultsTree_->mapToGlobal(pos));
             });
 
     QSettings settings(QStringLiteral("linux-notepad"), QStringLiteral("linux-notepad"));

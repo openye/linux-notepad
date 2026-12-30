@@ -24,6 +24,7 @@ public:
     void setScopeAll(bool all);            // 测试/程序化设置
     void setPatternText(const QString &text);
     QStringList findHistory() const;
+    void clearHistory();                   // 清空查找/替换下拉历史（含持久化）
     // 每次打开都聚焦查找框并全选（Notepad++ 行为；也避免焦点残留在复选框上）
     void focusPattern();
 

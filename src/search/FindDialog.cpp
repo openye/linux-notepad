@@ -177,6 +177,19 @@ bool FindDialog::backward() const { return backBox_->isChecked(); }
 bool FindDialog::scopeAll() const { return scopeCombo_->currentIndex() == 1; }
 void FindDialog::setScopeAll(bool all) { scopeCombo_->setCurrentIndex(all ? 1 : 0); }
 
+void FindDialog::clearHistory()
+{
+    QSettings st(QStringLiteral("linux-notepad"), QStringLiteral("linux-notepad"));
+    st.remove(QStringLiteral("findHistory"));
+    st.remove(QStringLiteral("replaceHistory"));
+    const QString curFind = findCombo_->currentText();
+    const QString curRepl = replaceCombo_->currentText();
+    findCombo_->clear();
+    replaceCombo_->clear();
+    findCombo_->setEditText(curFind);
+    replaceCombo_->setEditText(curRepl);
+}
+
 QStringList FindDialog::findHistory() const
 {
     QStringList out;

@@ -1,5 +1,18 @@
 # Changelog
 
+## v0.1.3 — 2026-12-31
+
+### Added
+- **Results panel context menu**: right-click anywhere (including empty area)
+  now offers 清除所有搜索结果（N 个会话）with a confirm dialog — previously
+  sessions could only be deleted one at a time, and right-click on blank space
+  did nothing
+- **Search history clearing**: 搜索菜单 → 清除搜索历史（下拉记录）wipes the
+  find/replace combo history including QSettings persistence
+
+### Tests
+- 43 assertions (clear-all sessions, dropdown history + persistence clearing)
+
 ## v0.1.2 — 2026-12-30
 
 ### Added
