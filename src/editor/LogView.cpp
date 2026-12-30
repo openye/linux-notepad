@@ -20,6 +20,7 @@ LogView::LogView(QWidget *parent) : QAbstractScrollArea(parent)
     setFocusPolicy(Qt::StrongFocus);
     setFrameShape(QFrame::NoFrame);
     setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
+    basePointSize_ = font().pointSize() > 0 ? font().pointSize() : 11;
     horizontalScrollBar()->setSingleStep(4);
     connect(verticalScrollBar(), &QScrollBar::valueChanged,
             viewport(), qOverload<>(&QWidget::update));
@@ -269,8 +270,40 @@ void LogView::gotoLine(int line, int col, int len)
     }
 }
 
+void LogView::applyZoom(int delta)
+{
+    QFont f = font();
+    const int ps = f.pointSize() > 0 ? f.pointSize() : basePointSize_;
+    const int next = qBound(6, ps + delta, 32);
+    if (next == ps)
+        return;
+    // 缩放保持当前行在视口顶部附近的相对位置：换算新行高后恢复滚动比例
+    const int oldLh = lineHeight();
+    const int anchor = verticalScrollBar()->value() / qMax(1, oldLh);
+    f.setPointSize(next);
+    setFont(f);
+    updateBarRanges();
+    verticalScrollBar()->setValue(anchor * lineHeight());
+    viewport()->update();
+    emit zoomChanged(next);
+}
+
+void LogView::wheelEvent(QWheelEvent *e)
+{
+    if (e->modifiers() & Qt::ControlModifier) {
+        applyZoom(e->angleDelta().y() > 0 ? 1 : -1);
+        e->accept();
+        return;
+    }
+    QAbstractScrollArea::wheelEvent(e);
+}
+
 void LogView::keyPressEvent(QKeyEvent *e)
 {
+    if (e->modifiers() == Qt::ControlModifier && e->key() == Qt::Key_0) {
+        applyZoom(basePointSize_ - (font().pointSize() > 0 ? font().pointSize() : basePointSize_));
+        return;
+    }
     const int count = lineCount();
     switch (e->key()) {
     case Qt::Key_Up:    moveCursorTo(curLine_ - 1); return;

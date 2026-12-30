@@ -38,6 +38,7 @@ TextEditor::TextEditor(QWidget *parent) : QPlainTextEdit(parent)
 
     // 默认等宽字体，贴近 Notepad++ 观感
     setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
+    basePointSize_ = font().pointSize() > 0 ? font().pointSize() : 11;
 
     updateLineNumberAreaWidth(0);
     updateExtraSelections();
@@ -75,6 +76,31 @@ void TextEditor::mouseDoubleClickEvent(QMouseEvent *e)
 {
     QPlainTextEdit::mouseDoubleClickEvent(e);
     emit lineDoubleClicked(textCursor().blockNumber());
+}
+
+void TextEditor::applyZoom(int delta)
+{
+    QFont f = font();
+    const int ps = f.pointSize() > 0 ? f.pointSize() : basePointSize_;
+    const int next = qBound(6, ps + delta, 32);
+    if (next == ps)
+        return;
+    f.setPointSize(next);
+    setFont(f);
+    setTabStopDistance(4 * QFontMetricsF(f).horizontalAdvance(QLatin1Char(' ')));
+    lineNumberArea_->update();
+    updateExtraSelections();
+    emit zoomChanged(next);
+}
+
+void TextEditor::wheelEvent(QWheelEvent *e)
+{
+    if (e->modifiers() & Qt::ControlModifier) {
+        applyZoom(e->angleDelta().y() > 0 ? 1 : -1);
+        e->accept();
+        return;
+    }
+    QPlainTextEdit::wheelEvent(e);
 }
 
 void TextEditor::onContentsChange(int position, int removed, int added)
@@ -142,6 +168,12 @@ void TextEditor::resizeEvent(QResizeEvent *e)
 
 void TextEditor::keyPressEvent(QKeyEvent *e)
 {
+    // Ctrl+0 恢复默认字号（浏览器/NPP 习惯）
+    if (e->modifiers() == Qt::ControlModifier && e->key() == Qt::Key_0) {
+        applyZoom(basePointSize_ - (font().pointSize() > 0 ? font().pointSize() : basePointSize_));
+        e->accept();
+        return;
+    }
     QPlainTextEdit::keyPressEvent(e);
     emit cursorMoved();
 }

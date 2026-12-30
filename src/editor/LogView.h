@@ -51,12 +51,18 @@ public:
 
 signals:
     void cursorMoved();
+    void zoomChanged(int pointSize);
 
 protected:
     void paintEvent(QPaintEvent *e) override;
     void resizeEvent(QResizeEvent *e) override;
     void keyPressEvent(QKeyEvent *e) override;
     void mousePressEvent(QMouseEvent *e) override;
+    void wheelEvent(QWheelEvent *e) override;
+
+private:
+    void applyZoom(int delta);
+    int basePointSize_ = 11;
 
 private:
     bool buildIndex();

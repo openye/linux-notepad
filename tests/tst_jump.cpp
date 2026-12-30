@@ -3,6 +3,8 @@
 #include <QApplication>
 #include <QDir>
 #include <QFile>
+#include <QKeyEvent>
+#include <QWheelEvent>
 #include <QLineEdit>
 #include <QMetaObject>
 #include <QScrollBar>
@@ -256,6 +258,26 @@ int main(int argc, char **argv)
     {
         FindDialog fd3;   // 新实例 = 模拟重启，持久化历史也应已清空
         CHECK(fd3.findHistory().isEmpty(), "history cleared in settings too");
+    }
+
+    // 11d) Ctrl+滚轮缩放
+    {
+        const int ps0 = ed->font().pointSize();
+        // 真实滚轮事件发往 viewport，由 QAbstractScrollArea 转发
+        QWheelEvent zoomIn(QPointF(50, 50), QPointF(50, 50), QPoint(), QPoint(0, 120),
+                           Qt::NoButton, Qt::ControlModifier, Qt::NoScrollPhase, false);
+        QApplication::sendEvent(ed->viewport(), &zoomIn);
+        CHECK(ed->font().pointSize() == ps0 + 1,
+              QStringLiteral("ctrl+wheel zoom in: %1 -> %2").arg(ps0).arg(ed->font().pointSize()));
+        QWheelEvent zoomOut(QPointF(50, 50), QPointF(50, 50), QPoint(), QPoint(0, -120),
+                            Qt::NoButton, Qt::ControlModifier, Qt::NoScrollPhase, false);
+        QApplication::sendEvent(ed->viewport(), &zoomOut);
+        QApplication::sendEvent(ed->viewport(), &zoomOut);
+        CHECK(ed->font().pointSize() == ps0 - 1, "zoom out twice");
+        // Ctrl+0 复位
+        QKeyEvent reset(QKeyEvent::KeyPress, Qt::Key_0, Qt::ControlModifier);
+        QApplication::sendEvent(ed, &reset);
+        CHECK(ed->font().pointSize() == ps0, "ctrl+0 resets zoom");
     }
 
     // 12) 会话恢复：saveSession 后新实例（模拟重启）自动重开文件

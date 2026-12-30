@@ -107,6 +107,7 @@ QT_QPA_PLATFORM=offscreen ./build/tst_jump samples/demo.log
 | Search & keep session | Enter in panel / Alt+F7 |
 | Filter view (editable result tab) | Ctrl+Shift+F |
 | Custom-color word highlight | Ctrl+M (or right-click) |
+| Font zoom in/out / reset | Ctrl+wheel / Ctrl+0 |
 | Word highlight presets | Alt+1..9 |
 | Bookmark toggle / next / prev | Ctrl+F2 / F2 / Shift+F2 |
 | Panel options: regex / case / word / back | Alt+X / C / W / B |

@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+### Added
+- **Ctrl+wheel font zoom** (6–32 pt) in both the editor and the big-file view,
+  **Ctrl+0** to reset; LogView keeps the top line anchored while zooming;
+  status bar shows the current size. Tab stops and line-number gutter scale too.
+
 ## v0.1.4 — 2026-12-31
 
 ### Changed

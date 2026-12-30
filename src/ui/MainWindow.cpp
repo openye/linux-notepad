@@ -491,6 +491,9 @@ TextEditor *MainWindow::addEditorTab()
     ed->untitledIndex = untitledCount_;
 
     connect(ed, &TextEditor::cursorMoved, this, &MainWindow::updateStatusBar);
+    connect(ed, &TextEditor::zoomChanged, this, [this](int ps) {
+        statusBar()->showMessage(QStringLiteral("字号 %1 pt（Ctrl+滚轮缩放，Ctrl+0 复位）").arg(ps), 2000);
+    });
     connect(ed, &QPlainTextEdit::textChanged, this, [this, ed] {
         if (currentEditor() == ed)
             activeSession_ = nullptr;   // 文档变化后缓存的匹配位置失效
@@ -768,6 +771,9 @@ void MainWindow::openLogView(const QString &path)
         return;
     }
     connect(lv, &LogView::cursorMoved, this, &MainWindow::updateStatusBar);
+    connect(lv, &LogView::zoomChanged, this, [this](int ps) {
+        statusBar()->showMessage(QStringLiteral("字号 %1 pt（Ctrl+滚轮缩放，Ctrl+0 复位）").arg(ps), 2000);
+    });
     const int idx = tabs_->indexOf(lv);
     tabs_->setTabText(idx, lv->viewName() + (partial ? QStringLiteral(" [索引不完整]") : QString()));
     tabs_->setTabToolTip(idx, path);

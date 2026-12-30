@@ -60,6 +60,7 @@ public:
 signals:
     void cursorMoved();
     void lineDoubleClicked(int line);
+    void zoomChanged(int pointSize);
 
 private slots:
     // M3 位置保持：增删行时平移书签/高亮/颜色标签（借鉴 klogg 偏移平移）
@@ -73,6 +74,11 @@ protected:
     void keyPressEvent(QKeyEvent *e) override;
     void mouseReleaseEvent(QMouseEvent *e) override;
     void mouseDoubleClickEvent(QMouseEvent *e) override;
+    void wheelEvent(QWheelEvent *e) override;
+
+private:
+    void applyZoom(int delta);
+    int basePointSize_ = 11;
 
 private:
     void updateLineNumberAreaWidth(int);
