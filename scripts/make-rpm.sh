@@ -51,9 +51,11 @@ cp README.md CHANGELOG.md LICENSE "$BUNDLE/"
 
 tar czf "dist/rpmbuild-tmp/${APP}-${VER}-bundle.tar.gz" \
     -C dist/rpmbuild-tmp "${APP}-${VER}-bundle"
+# spec 的 Version 动态注入（避免与 tarball 目录名不匹配导致 %prep 失败）
+sed "s/^Version:.*/Version:        $VER/" scripts/$APP.spec > "dist/rpmbuild-tmp/$APP.spec"
 
 # ---- rpmbuild：宿主优先，否则 fedora 容器 ----
-SPEC="$(pwd)/scripts/$APP.spec"
+SPEC="$(pwd)/dist/rpmbuild-tmp/$APP.spec"   # 已注入版本号的副本
 TARBALL="$(pwd)/dist/rpmbuild-tmp/${APP}-${VER}-bundle.tar.gz"
 OUTDIR="$(pwd)/dist"
 
@@ -84,13 +86,12 @@ enabled=1
 gpgcheck=0
 EOF
   docker run --rm -v "$REPOFILE:/etc/dnf/dnf.conf:ro" \
-    -v "$(pwd)/dist/rpmbuild-tmp:/work" \
-    -v "$SPEC:/spec/$APP.spec:ro" fedora:40 bash -c "
+    -v "$(pwd)/dist/rpmbuild-tmp:/work" fedora:40 bash -c "
       rm -f /etc/yum.repos.d/*
       dnf -qy install rpm-build patchelf >/dev/null
       mkdir -p /root/rpmbuild/{SOURCES,SPECS,BUILD,RPMS}
       cp /work/*.tar.gz /root/rpmbuild/SOURCES/
-      cp /spec/$APP.spec /root/rpmbuild/SPECS/
+      cp /work/$APP.spec /root/rpmbuild/SPECS/
       rpmbuild -bb /root/rpmbuild/SPECS/$APP.spec > /work/rpmbuild.log 2>&1 || { tail -20 /work/rpmbuild.log; exit 1; }
       find /root/rpmbuild/RPMS -name '*.rpm' -exec cp -t /work {} +
     "
