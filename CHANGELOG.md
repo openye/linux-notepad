@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## v0.1.5 — 2026-12-31
 
 ### Added
 - **Ctrl+wheel font zoom** (6–32 pt) in both the editor and the big-file view,
