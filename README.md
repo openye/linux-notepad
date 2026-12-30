@@ -31,15 +31,27 @@ Search sessions accumulate (never overwritten), matches highlighted, bookmarks i
 
 ### Run (x86_64 Linux)
 
-Download the AppImage from [Releases](../../releases), then:
+Download from [Releases](../../releases) — three formats, all self-contained
+(bundled Qt 5.15 + ICU; only a standard X11/wxcb desktop needed):
 
 ```bash
+# AppImage (any distro, no install)
 chmod +x linux-notepad-0.1.0-x86_64.AppImage
 ./linux-notepad-0.1.0-x86_64.AppImage yourfile.log
 ./linux-notepad-0.1.0-x86_64.AppImage --logview huge.log   # force big-file view
+
+# Debian/Ubuntu
+sudo dpkg -i linux-notepad_0.1.0_amd64.deb      # or: sudo apt install ./...
+linux-notepad yourfile.log
+
+# Fedora/RHEL (built in a Fedora 40 container)
+sudo rpm -i linux-notepad-0.1.0-1.x86_64.rpm
+linux-notepad yourfile.log
 ```
 
-Self-contained (bundles Qt 5.15 + ICU); needs only a standard X11/wxcb desktop.
+Packages install to `/opt/linux-notepad` with a `/usr/bin/linux-notepad`
+launcher, desktop entry and icon. Build your own: `scripts/make-appimage.sh`,
+`scripts/make-deb.sh`, `scripts/make-rpm.sh` (needs docker for rpm).
 
 ### Build from source
 
@@ -94,6 +106,20 @@ QT_QPA_PLATFORM=offscreen ./build/tst_jump samples/demo.log
 | Bookmark toggle / next / prev | Ctrl+F2 / F2 / Shift+F2 |
 | Panel options: regex / case / word / back | Alt+X / C / W / B |
 
+## How it compares (Geany / klogg / Linux Notepad)
+
+Full matrix: [docs/COMPARISON.md](docs/COMPARISON.md). Summary:
+
+| Capability | Geany | klogg | Linux Notepad |
+|---|---|---|---|
+| Editable docs / blank doc | ✓ | ✗ read-only | ✓ |
+| GB-size logs | ✗ freezes | ✓ mmap+index | ✓ mmap+index |
+| Search results kept across searches | ✗ overwritten | △ per-query tabs | ✓ accumulating session tree + rerun/re-filter |
+| Per-capture-group colors | ✗ | ✗ | ✓ |
+| Filter output re-usable | ✗ | read-only view | ✓ editable chainable tab |
+| Highlights survive edits | ✗ | ✓ | ✓ + custom colors |
+| tail -f / syntax highlight / split | ✗/✓/✓ | ✓/✗/✗ | roadmap |
+
 ## Architecture
 
 ```
@@ -104,7 +130,8 @@ src/search/             FindDialog (modeless, history combos), MatchRec types
 src/ui/MainWindow       tabs, session tree (accumulating results), doc dispatch layer
 tests/tst_jump          offscreen regression suite
 docs/DESIGN.md          design notes incl. klogg 24.11 architecture analysis
-scripts/make-appimage.sh  AppImage packaging
+docs/COMPARISON.md      feature matrix vs Geany & klogg
+scripts/make-{appimage,deb,rpm}.sh   packaging (rpm via fedora container)
 ```
 
 TextEditor and LogView share one dispatch interface (`docName/docSetHits/...`),

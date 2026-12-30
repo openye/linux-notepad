@@ -37,7 +37,8 @@ First release.
 
 ### Quality
 - 34-assertion offscreen regression suite (`tst_jump`)
-- AppImage packaging script (self-contained Qt 5.15 + ICU)
+- Packaging: AppImage + DEB + RPM scripts (self-contained Qt 5.15 + ICU)
+- Docs: bilingual README, Geany/klogg comparison matrix (docs/COMPARISON.md)
 
 ### Known limitations
 - LogView is read-only (export filter results to an editable tab to edit)
