@@ -1,0 +1,414 @@
+import * as vscode from 'vscode';
+import * as fs from 'fs';
+import * as path from 'path';
+
+// ---------- 模型 ----------
+
+interface GroupRange { c: number; l: number; }
+interface SessionMatch {
+  uri: string;
+  line: number;          // 0-based
+  col: number;
+  len: number;
+  preview: string;
+  groups: GroupRange[];  // 捕获组 1..N
+}
+interface Session {
+  id: string;
+  pattern: string;
+  regex: boolean;
+  caseSensitive: boolean;
+  wholeWord: boolean;
+  scope: 'current' | 'open' | 'workspace';
+  time: string;
+  matches: SessionMatch[];
+  truncated: boolean;
+}
+
+type Node = { kind: 'root' } | { kind: 'session'; s: Session } | { kind: 'match'; s: Session; m: SessionMatch };
+
+const GROUP_COLORS = 9;
+const PREVIEW_LEN = 400;
+
+// ---------- 状态 ----------
+
+let ctx: vscode.ExtensionContext;
+let sessions: Session[] = [];
+let tree: SessionTree;
+const groupTypes: vscode.TextEditorDecorationType[] = [];
+let selectionType: vscode.TextEditorDecorationType;
+const wordTypes = new Map<string, vscode.TextEditorDecorationType>();
+const filterMaps = new Map<string, { uri: string; line: number }[]>();
+
+export function activate(context: vscode.ExtensionContext): void {
+  ctx = context;
+
+  for (let i = 0; i < GROUP_COLORS; i++) {
+    groupTypes.push(vscode.window.createTextEditorDecorationType({
+      backgroundColor: new vscode.ThemeColor(`npadSearch.group${i + 1}`),
+      overviewRulerColor: new vscode.ThemeColor(`npadSearch.group${i + 1}`),
+      overviewRulerLane: vscode.OverviewRulerLane.Center,
+    }));
+  }
+  selectionType = vscode.window.createTextEditorDecorationType({
+    backgroundColor: new vscode.ThemeColor('npadSearch.selection'),
+  });
+
+  sessions = context.workspaceState.get<Session[]>('sessions', []);
+  tree = new SessionTree(sessions);
+  context.subscriptions.push(vscode.window.registerTreeDataProvider('npadSearch.sessions', tree));
+  context.subscriptions.push(
+    vscode.languages.registerDocumentLinkProvider({ scheme: 'untitled' }, new FilterLinks()),
+  );
+
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const reg = (name: string, fn: (...a: any[]) => unknown) =>
+    context.subscriptions.push(vscode.commands.registerCommand(name, fn));
+
+  reg('npad.searchCurrent', () => runSearch('current'));
+  reg('npad.searchOpenDocs', () => runSearch('open'));
+  reg('npad.searchWorkspace', () => runSearch('workspace'));
+  reg('npad.clearSessions', () => { clearSessions(); return undefined; });
+  reg('npad.rerunSession', (n?: Node) => { withSession(n, rerun); return undefined; });
+  reg('npad.refilterSession', (n?: Node) => { withSession(n, refilter); return undefined; });
+  reg('npad.deleteSession', (n?: Node) => { withSession(n, deleteSession); return undefined; });
+  reg('npad.filterToDocument', (n?: Node) => { withSession(n, (s) => { void filterToDocument(s); }); return undefined; });
+  reg('npad.highlightWordSelection', () => { void highlightWordSelection(); return undefined; });
+  reg('npad.clearWordHighlights', () => { clearWordHighlights(); return undefined; });
+  reg('npad.jumpToSource', (uriStr: string, line: number) => { void jumpToSource(uriStr, line); return undefined; });
+
+  let selTimer: ReturnType<typeof setTimeout> | undefined;
+  context.subscriptions.push(
+    vscode.window.onDidChangeTextEditorSelection(() => {
+      if (selTimer) { clearTimeout(selTimer); }
+      selTimer = setTimeout(() => { updateSelectionHighlight(); applyWordHighlights(); }, 250);
+    }),
+    vscode.window.onDidChangeActiveTextEditor(() => { redrawDecorations(); updateSelectionHighlight(); applyWordHighlights(); }),
+  );
+  redrawDecorations();
+}
+
+export function deactivate(): void {
+  for (const t of groupTypes) { t.dispose(); }
+  selectionType.dispose();
+}
+
+// ---------- 搜索 ----------
+
+function buildRegex(pattern: string, regex: boolean, cs: boolean, ww: boolean): RegExp | undefined {
+  let src = regex ? pattern : pattern.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  if (ww) { src = `\\b(?:${src})\\b`; }
+  // d = hasIndices（捕获组精确区间）
+  try { return new RegExp(src, 'g' + (cs ? '' : 'i') + 'd'); } catch { return undefined; }
+}
+
+async function askFlags(regex: boolean, cs: boolean, ww: boolean): Promise<[boolean, boolean, boolean] | undefined> {
+  const pick = await vscode.window.showQuickPick(
+    [
+      { label: '$(regex) 正则表达式', description: 'r', picked: regex },
+      { label: '$(case-sensitive) 区分大小写', description: 'c', picked: cs },
+      { label: '$(whole-word) 全词匹配', description: 'w', picked: ww },
+    ],
+    { canPickMany: true, title: '搜索选项（勾选后回车）' },
+  );
+  if (pick === undefined) { return undefined; }
+  const on = (d: string) => pick.some((x) => x.description === d);
+  return [on('r'), on('c'), on('w')];
+}
+
+function collect(doc: vscode.TextDocument, re: RegExp, out: SessionMatch[], max: number): boolean {
+  const lines = doc.getText().split('\n');
+  for (let ln = 0; ln < lines.length; ln++) {
+    const line = lines[ln];
+    re.lastIndex = 0;
+    let m: RegExpExecArray | null;
+    while ((m = re.exec(line)) !== null) {
+      if (m[0].length === 0) { re.lastIndex++; continue; }
+      const groups: GroupRange[] = [];
+      if (m.indices) {
+        for (let g = 1; g < m.length; g++) {
+          if (m[g] !== undefined) { groups.push({ c: m.indices[g][0], l: m.indices[g][1] }); }
+        }
+      }
+      out.push({ uri: doc.uri.toString(), line: ln, col: m.index, len: m[0].length,
+        preview: line.slice(0, PREVIEW_LEN), groups });
+      if (out.length >= max) { return true; }
+    }
+  }
+  return false;
+}
+
+async function runSearch(scope: Session['scope']): Promise<void> {
+  const cfg = vscode.workspace.getConfiguration('npadSearch');
+  const editor = vscode.window.activeTextEditor;
+  const sel = editor ? editor.document.getText(editor.selection) : '';
+  const pattern = await vscode.window.showInputBox({
+    title: scope === 'current' ? '在当前文档搜索' : scope === 'open' ? '在所有打开文档搜索' : '在工作区搜索',
+    prompt: '文本或正则表达式（回车后选择选项）',
+    value: sel.length > 0 && sel.length < 120 && !sel.includes('\n') ? sel : '',
+  });
+  if (!pattern) { return; }
+  const flags = await askFlags(cfg.get('regex', false), cfg.get('caseSensitive', false), cfg.get('wholeWord', false));
+  if (!flags) { return; }
+  const [regex, cs, ww] = flags;
+  void cfg.update('regex', regex, vscode.ConfigurationTarget.Workspace);
+  const re = buildRegex(pattern, regex, cs, ww);
+  if (!re) { void vscode.window.showErrorMessage(`正则无效: ${pattern}`); return; }
+
+  const max = cfg.get('maxResults', 20000);
+  const matches: SessionMatch[] = [];
+  let truncated = false;
+
+  if (scope === 'current') {
+    if (!editor) { return; }
+    truncated = collect(editor.document, re, matches, max);
+  } else if (scope === 'open') {
+    for (const d of vscode.workspace.textDocuments) {
+      if (collect(d, re, matches, max)) { truncated = true; break; }
+    }
+  } else {
+    const files = await vscode.workspace.findFiles('**/*',
+      '**/{node_modules,.git,dist,build,out,third_party}/**', 5000);
+    const maxMB = cfg.get('workspaceMaxFileMB', 20);
+    for (const f of files) {
+      if (matches.length >= max) { truncated = true; break; }
+      try {
+        const st = fs.statSync(f.fsPath);
+        if (st.size > maxMB * 1024 * 1024) { continue; }
+        const buf = fs.readFileSync(f.fsPath);
+        if (buf.includes(0)) { continue; }   // 粗略跳过二进制
+        const doc = await vscode.workspace.openTextDocument(f);
+        if (collect(doc, re, matches, max)) { truncated = true; break; }
+      } catch { /* 跳过不可读 */ }
+    }
+  }
+
+  sessions.unshift({
+    id: `${Date.now()}`, pattern, regex, caseSensitive: cs, wholeWord: ww, scope,
+    time: new Date().toLocaleTimeString(), matches, truncated,
+  });
+  persist();
+  tree.refresh();
+  redrawDecorations();
+  const scopeTxt = scope === 'current' ? '当前文档' : scope === 'open' ? '所有打开文档' : '工作区';
+  vscode.window.setStatusBarMessage(
+    `NPAD: ${scopeTxt} 共 ${matches.length}${truncated ? '+' : ''} 处匹配（会话累积，不覆盖）`, 5000);
+}
+
+// ---------- 会话操作 ----------
+
+function withSession(n: Node | undefined, fn: (s: Session) => void): void {
+  if (n && n.kind === 'session') { fn(n.s); }
+}
+
+async function rerun(s: Session): Promise<void> {
+  const re = buildRegex(s.pattern, s.regex, s.caseSensitive, s.wholeWord);
+  if (!re) { return; }
+  const uris = [...new Set(s.matches.map((m) => m.uri))];
+  const fresh: SessionMatch[] = [];
+  for (const u of uris) {
+    const doc = await openDoc(u);
+    if (doc) { collect(doc, re, fresh, 20000); }
+  }
+  s.matches = fresh;
+  s.time = new Date().toLocaleTimeString();
+  persist(); tree.refresh(); redrawDecorations();
+}
+
+async function openDoc(uriStr: string): Promise<vscode.TextDocument | undefined> {
+  try { return await vscode.workspace.openTextDocument(vscode.Uri.parse(uriStr)); }
+  catch { return undefined; }
+}
+
+async function refilter(s: Session): Promise<void> {
+  const pat = await vscode.window.showInputBox({ title: '再过滤本会话（仅保留匹配行）', prompt: '正则或文本' });
+  if (!pat) { return; }
+  const re = buildRegex(pat, true, false, false);
+  if (!re) { return; }
+  s.matches = s.matches.filter((m) => { re.lastIndex = 0; return re.test(m.preview); });
+  persist(); tree.refresh(); redrawDecorations();
+}
+
+function deleteSession(s: Session): void {
+  sessions = sessions.filter((x) => x.id !== s.id);
+  persist(); tree.refresh(); redrawDecorations();
+}
+
+function clearSessions(): void {
+  if (sessions.length === 0) { return; }
+  void vscode.window.showWarningMessage(`清除全部 ${sessions.length} 个搜索会话？`, '清除').then((r) => {
+    if (r === '清除') { sessions = []; persist(); tree.refresh(); redrawDecorations(); }
+  });
+}
+
+function persist(): void {
+  void ctx.workspaceState.update('sessions',
+    sessions.slice(0, 50).map((s) => ({ ...s, matches: s.matches.slice(0, 5000) })));
+}
+
+// ---------- 过滤文档（多源映射 + 跳回） ----------
+
+async function filterToDocument(s: Session): Promise<void> {
+  const lines: string[] = [];
+  const map: { uri: string; line: number }[] = [];
+  let lastUri = '', lastLine = -1;
+  for (const m of s.matches) {
+    if (m.uri === lastUri && m.line === lastLine) { continue; }
+    lastUri = m.uri; lastLine = m.line;
+    const name = path.basename(vscode.Uri.parse(m.uri).fsPath);
+    lines.push(`${name}:${m.line + 1}  ${m.preview}`);
+    map.push({ uri: m.uri, line: m.line });
+  }
+  const doc = await vscode.workspace.openTextDocument({ language: 'log', content: lines.join('\n') });
+  filterMaps.set(doc.uri.toString(), map);
+  await vscode.window.showTextDocument(doc, vscode.ViewColumn.Beside);
+  void vscode.window.setStatusBarMessage('NPAD: 点击每行链接可跳回原文（Ctrl+点击）', 6000);
+}
+
+class FilterLinks implements vscode.DocumentLinkProvider {
+  provideDocumentLinks(doc: vscode.TextDocument): vscode.DocumentLink[] {
+    const map = filterMaps.get(doc.uri.toString());
+    if (!map) { return []; }
+    const links: vscode.DocumentLink[] = [];
+    for (let i = 0; i < map.length && i < doc.lineCount; i++) {
+      const arg = encodeURIComponent(JSON.stringify([map[i].uri, map[i].line]));
+      links.push(new vscode.DocumentLink(new vscode.Range(i, 0, i, doc.lineAt(i).text.length),
+        vscode.Uri.parse(`command:npad.jumpToSource?${arg}`)));
+    }
+    return links;
+  }
+}
+
+async function jumpToSource(uriStr: string, line: number): Promise<void> {
+  const doc = await openDoc(uriStr);
+  if (!doc) { void vscode.window.showWarningMessage('源文档已不可访问'); return; }
+  const editor = await vscode.window.showTextDocument(doc, vscode.ViewColumn.One);
+  const pos = new vscode.Position(line, 0);
+  editor.selection = new vscode.Selection(pos, pos);
+  editor.revealRange(new vscode.Range(pos, pos), vscode.TextEditorRevealType.InCenter);
+}
+
+// ---------- 装饰 ----------
+
+function redrawDecorations(): void {
+  const editor = vscode.window.activeTextEditor;
+  if (!editor) { return; }
+  const uri = editor.document.uri.toString();
+  const byGroup = new Map<number, vscode.Range[]>();
+  const push = (g: number, r: vscode.Range) => {
+    const arr = byGroup.get(g) ?? [];
+    arr.push(r);
+    byGroup.set(g, arr);
+  };
+  for (const s of sessions) {
+    for (const m of s.matches) {
+      if (m.uri !== uri) { continue; }
+      if (m.groups.length > 0) {
+        m.groups.forEach((gr, g) => push(g % GROUP_COLORS,
+          new vscode.Range(m.line, gr.c, m.line, gr.c + gr.l)));
+      } else {
+        push(2, new vscode.Range(m.line, 0, m.line, 0));   // 无捕获组：整行黄色
+      }
+    }
+  }
+  for (let i = 0; i < GROUP_COLORS; i++) {
+    editor.setDecorations(groupTypes[i], byGroup.get(i) ?? []);
+  }
+}
+
+function scanRanges(ed: vscode.TextEditor, word: string, max: number): vscode.Range[] {
+  const ranges: vscode.Range[] = [];
+  const re = new RegExp(word.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'g');
+  const text = ed.document.getText();
+  let m: RegExpExecArray | null;
+  let count = 0;
+  while ((m = re.exec(text)) !== null && count++ < max) {
+    if (m[0].length === 0) { re.lastIndex++; continue; }
+    ranges.push(new vscode.Range(ed.document.positionAt(m.index),
+      ed.document.positionAt(m.index + m[0].length)));
+  }
+  return ranges;
+}
+
+function updateSelectionHighlight(): void {
+  for (const ed of vscode.window.visibleTextEditors) { ed.setDecorations(selectionType, []); }
+  if (!vscode.workspace.getConfiguration('npadSearch').get('highlightSelection', true)) { return; }
+  const ed = vscode.window.activeTextEditor;
+  if (!ed || ed.selection.isEmpty) { return; }
+  const word = ed.document.getText(ed.selection);
+  if (!word || word.length > 120 || word.includes('\n')) { return; }
+  ed.setDecorations(selectionType, scanRanges(ed, word, 5000));
+}
+
+async function highlightWordSelection(): Promise<void> {
+  const ed = vscode.window.activeTextEditor;
+  if (!ed || ed.selection.isEmpty) {
+    void vscode.window.showInformationMessage('先选中要高亮的词');
+    return;
+  }
+  const word = ed.document.getText(ed.selection).trim();
+  if (!word || word.length > 120 || word.includes('\n')) { return; }
+  const icons = ['red', 'orange', 'yellow', 'green', 'azure', 'blue', 'purple', 'pink', 'chrome'];
+  const pick = await vscode.window.showQuickPick(
+    Array.from({ length: GROUP_COLORS }, (_, i) => ({
+      label: `$(${icons[i]}) 颜色 ${i + 1}`, id: i,
+    })),
+    { title: `高亮全部「${word}」— 选择颜色` },
+  );
+  if (!pick) { return; }
+  wordTypes.get(word)?.dispose();
+  wordTypes.set(word, vscode.window.createTextEditorDecorationType({
+    backgroundColor: new vscode.ThemeColor(`npadSearch.group${pick.id + 1}`),
+  }));
+  applyWordHighlights();
+  vscode.window.setStatusBarMessage(`NPAD: 已高亮全部「${word}」（右键菜单可清除）`, 4000);
+}
+
+function applyWordHighlights(): void {
+  for (const ed of vscode.window.visibleTextEditors) {
+    for (const [word, type] of wordTypes) {
+      ed.setDecorations(type, scanRanges(ed, word, 5000));
+    }
+  }
+}
+
+function clearWordHighlights(): void {
+  for (const t of wordTypes.values()) { t.dispose(); }
+  wordTypes.clear();
+}
+
+// ---------- 树 ----------
+
+class SessionTree implements vscode.TreeDataProvider<Node> {
+  private emitter = new vscode.EventEmitter<Node | undefined>();
+  readonly onDidChangeTreeData = this.emitter.event;
+  constructor(private items: Session[]) {}
+  refresh(): void { this.emitter.fire(undefined); }
+  getTreeItem(n: Node): vscode.TreeItem {
+    if (n.kind === 'root') {
+      const t = new vscode.TreeItem(`NPAD 搜索会话（${this.items.length}）`, vscode.TreeItemCollapsibleState.Expanded);
+      t.contextValue = 'root';
+      return t;
+    }
+    if (n.kind === 'session') {
+      const scope = n.s.scope === 'current' ? '' : n.s.scope === 'open' ? ' @全部打开' : ' @工作区';
+      const t = new vscode.TreeItem(
+        `[${n.s.time}] "${n.s.pattern}"${scope} → ${n.s.matches.length}${n.s.truncated ? '+' : ''} 处`,
+        vscode.TreeItemCollapsibleState.Collapsed);
+      t.contextValue = 'session';
+      t.tooltip = `${n.s.regex ? '正则' : '文本'}${n.s.caseSensitive ? ' · 大小写' : ''}${n.s.wholeWord ? ' · 全词' : ''}（右键：重跑/再过滤/过滤到新文档/删除）`;
+      return t;
+    }
+    const name = path.basename(vscode.Uri.parse(n.m.uri).fsPath);
+    const t = new vscode.TreeItem(`${name}:${n.m.line + 1}  ${n.m.preview.slice(0, 120)}`);
+    t.command = { command: 'npad.jumpToSource', title: 'jump', arguments: [n.m.uri, n.m.line] };
+    t.tooltip = n.m.preview;
+    return t;
+  }
+  getChildren(n?: Node): Node[] {
+    if (!n) { return this.items.length > 0 ? [{ kind: 'root' }] : []; }
+    if (n.kind === 'root') { return this.items.map((s) => ({ kind: 'session', s })); }
+    if (n.kind === 'session') { return n.s.matches.slice(0, 2000).map((m) => ({ kind: 'match', s: n.s, m })); }
+    return [];
+  }
+}

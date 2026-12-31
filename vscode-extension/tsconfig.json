@@ -1,0 +1,13 @@
+{
+  "compilerOptions": {
+    "module": "commonjs",
+    "target": "es2020",
+    "outDir": "out",
+    "lib": ["es2022"],
+    "sourceMap": false,
+    "rootDir": "src",
+    "strict": true,
+    "noUnusedLocals": true
+  },
+  "exclude": ["node_modules", ".vscode-test"]
+}
