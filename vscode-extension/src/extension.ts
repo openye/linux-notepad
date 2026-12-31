@@ -98,8 +98,11 @@ export function deactivate(): void {
 function buildRegex(pattern: string, regex: boolean, cs: boolean, ww: boolean): RegExp | undefined {
   let src = regex ? pattern : pattern.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   if (ww) { src = `\\b(?:${src})\\b`; }
-  // d = hasIndices（捕获组精确区间）
-  try { return new RegExp(src, 'g' + (cs ? '' : 'i') + 'd'); } catch { return undefined; }
+  const base = 'g' + (cs ? '' : 'i');
+  // d = hasIndices（捕获组精确区间）；个别运行时不支持时自动降级，
+  // 组着色退化为整匹配着色，但搜索本身绝不失败
+  try { return new RegExp(src, base + 'd'); } catch { /* fall through */ }
+  try { return new RegExp(src, base); } catch { return undefined; }
 }
 
 async function askFlags(regex: boolean, cs: boolean, ww: boolean): Promise<[boolean, boolean, boolean] | undefined> {
@@ -154,6 +157,9 @@ async function runSearch(scope: Session['scope']): Promise<void> {
   void cfg.update('regex', regex, vscode.ConfigurationTarget.Workspace);
   const re = buildRegex(pattern, regex, cs, ww);
   if (!re) { void vscode.window.showErrorMessage(`正则无效: ${pattern}`); return; }
+  if (!re.hasIndices) {
+    void vscode.window.setStatusBarMessage('NPAD: 当前环境不支持捕获组区间，按组着色退化为整匹配着色', 5000);
+  }
 
   const max = cfg.get('maxResults', 20000);
   const matches: SessionMatch[] = [];
