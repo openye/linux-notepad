@@ -359,15 +359,38 @@ class FilterLinks implements vscode.DocumentLinkProvider {
   }
 }
 
+let jumpFlashType: vscode.TextEditorDecorationType | undefined;
+let jumpSuppressUntil = 0;
+let jumpFlashTimer: ReturnType<typeof setTimeout> | undefined;
+
 async function jumpToSource(uriStr: string, line: number, col?: number, len?: number): Promise<void> {
   const doc = await openDoc(uriStr);
   if (!doc) { void vscode.window.showWarningMessage('源文档已不可访问'); return; }
   const editor = await vscode.window.showTextDocument(doc, vscode.ViewColumn.One);
   const start = new vscode.Position(line, Math.max(0, col ?? 0));
   const end = new vscode.Position(line, Math.max(0, (col ?? 0) + (len ?? 0)));
-  // 有匹配长度时选中匹配片段（可见高亮），否则仅定位行
+  // 短时抑制"选中词全亮"，否则目标选区会被满屏同词淹没
+  jumpSuppressUntil = Date.now() + 2000;
+  for (const ed of vscode.window.visibleTextEditors) { ed.setDecorations(selectionType, []); }
+  // 有匹配长度时选中匹配片段，否则仅定位行
   editor.selection = len ? new vscode.Selection(start, end) : new vscode.Selection(start, start);
-  editor.revealRange(new vscode.Range(start, start), vscode.TextEditorRevealType.InCenter);
+  const range = new vscode.Range(start, end);
+  // 独立的目标闪烁标记（2.5 秒），大文件上比原生选区更易辨认
+  if (!jumpFlashType) {
+    jumpFlashType = vscode.window.createTextEditorDecorationType({
+      backgroundColor: new vscode.ThemeColor('npadSearch.group3'),
+      border: '2px solid',
+      borderColor: new vscode.ThemeColor('npadSearch.group2'),
+      borderRadius: '3px',
+    });
+  }
+  editor.setDecorations(jumpFlashType, [range]);
+  if (jumpFlashTimer) { clearTimeout(jumpFlashTimer); }
+  jumpFlashTimer = setTimeout(() => { jumpFlashType?.dispose(); jumpFlashType = undefined; }, 2500);
+  // 大文件布局未完成时单次 reveal 会失败：立即 + 延迟双滚动
+  editor.revealRange(range, vscode.TextEditorRevealType.InCenter);
+  setTimeout(() => { editor.revealRange(range, vscode.TextEditorRevealType.InCenter); }, 120);
+  setTimeout(() => { editor.revealRange(range, vscode.TextEditorRevealType.InCenterIfOutsideViewport); }, 400);
 }
 
 // ---------- 装饰 ----------
@@ -414,6 +437,8 @@ function scanRanges(ed: vscode.TextEditor, word: string, max: number): vscode.Ra
 
 function updateSelectionHighlight(): void {
   for (const ed of vscode.window.visibleTextEditors) { ed.setDecorations(selectionType, []); }
+  // 跳转后 2 秒内不做"选中词全亮"：跳转自身会设置选区，此时全亮会淹没目标
+  if (Date.now() < jumpSuppressUntil) { return; }
   if (!vscode.workspace.getConfiguration('npadSearch').get('highlightSelection', true)) { return; }
   const ed = vscode.window.activeTextEditor;
   if (!ed || ed.selection.isEmpty) { return; }
