@@ -38,7 +38,7 @@ let tree: SessionTree;
 const groupTypes: vscode.TextEditorDecorationType[] = [];
 let selectionType: vscode.TextEditorDecorationType;
 const wordTypes = new Map<string, vscode.TextEditorDecorationType>();
-const filterMaps = new Map<string, { uri: string; line: number }[]>();
+const filterMaps = new Map<string, { uri: string; line: number; col: number; len: number }[]>();
 
 export function activate(context: vscode.ExtensionContext): void {
   ctx = context;
@@ -52,6 +52,9 @@ export function activate(context: vscode.ExtensionContext): void {
   }
   selectionType = vscode.window.createTextEditorDecorationType({
     backgroundColor: new vscode.ThemeColor('npadSearch.selection'),
+    border: '1px solid',
+    borderColor: new vscode.ThemeColor('npadSearch.selection'),
+    borderRadius: '2px',
   });
 
   sessions = context.workspaceState.get<Session[]>('sessions', []);
@@ -75,13 +78,31 @@ export function activate(context: vscode.ExtensionContext): void {
   reg('npad.filterToDocument', (n?: Node) => { withSession(n, (s) => { void filterToDocument(s); }); return undefined; });
   reg('npad.highlightWordSelection', () => { void highlightWordSelection(); return undefined; });
   reg('npad.clearWordHighlights', () => { clearWordHighlights(); return undefined; });
-  reg('npad.jumpToSource', (uriStr: string, line: number) => { void jumpToSource(uriStr, line); return undefined; });
+  reg('npad.jumpToSource', (uriStr: string, line: number, col?: number, len?: number) => { void jumpToSource(uriStr, line, col, len); return undefined; });
+  reg('npad.clearSearchHistory', () => { clearHistory(); return undefined; });
+  reg('npad.enableWheelZoom', () => {
+    void vscode.workspace.getConfiguration('editor').update('mouseWheelZoom', true, vscode.ConfigurationTarget.Global);
+    vscode.window.setStatusBarMessage('NPAD: 已启用 Ctrl+滚轮缩放字号', 3000);
+    return undefined;
+  });
+
+  // 引导启用原生 Ctrl+滚轮缩放（一次性提示）
+  if (!vscode.workspace.getConfiguration('editor').get('mouseWheelZoom', false)
+      && !ctx.globalState.get('wheelZoomAsked', false)) {
+    void ctx.globalState.update('wheelZoomAsked', true);
+    void vscode.window.showInformationMessage(
+      'NPAD: 是否启用 Ctrl+滚轮 缩放编辑器字号？', '启用').then((r) => {
+        if (r === '启用') {
+          void vscode.workspace.getConfiguration('editor').update('mouseWheelZoom', true, vscode.ConfigurationTarget.Global);
+        }
+      });
+  }
 
   let selTimer: ReturnType<typeof setTimeout> | undefined;
   context.subscriptions.push(
     vscode.window.onDidChangeTextEditorSelection(() => {
       if (selTimer) { clearTimeout(selTimer); }
-      selTimer = setTimeout(() => { updateSelectionHighlight(); applyWordHighlights(); }, 250);
+      selTimer = setTimeout(() => { updateSelectionHighlight(); applyWordHighlights(); }, 120);
     }),
     vscode.window.onDidChangeActiveTextEditor(() => { redrawDecorations(); updateSelectionHighlight(); applyWordHighlights(); }),
   );
@@ -161,16 +182,52 @@ function collect(doc: vscode.TextDocument, re: RegExp, out: SessionMatch[], max:
   return false;
 }
 
+// ---- 搜索历史（下拉可复用，可一键清除） ----
+
+function getHistory(): string[] {
+  return ctx.workspaceState.get<string[]>('patternHistory', []);
+}
+
+function pushHistory(pattern: string): void {
+  const h = getHistory().filter((x) => x !== pattern);
+  h.unshift(pattern);
+  void ctx.workspaceState.update('patternHistory', h.slice(0, 20));
+}
+
+function clearHistory(): void {
+  void ctx.workspaceState.update('patternHistory', []);
+  vscode.window.setStatusBarMessage('NPAD: 已清除搜索历史', 3000);
+}
+
+async function askPattern(scopeTitle: string, prefill: string): Promise<string | undefined> {
+  const box = vscode.window.createQuickPick();
+  box.title = scopeTitle;
+  box.placeholder = '输入新搜索（回车），或从历史中选择';
+  box.value = prefill;
+  const hist = getHistory();
+  box.items = hist.map((p) => ({ label: `$(history) ${p}`, description: '' }));
+  const picked = await new Promise<{ value: string } | undefined>((resolve) => {
+    box.onDidAccept(() => {
+      const selItem = box.selectedItems[0];
+      resolve({ value: selItem ? selItem.label.replace('$(history) ', '') : box.value });
+      box.hide();
+    });
+    box.onDidHide(() => resolve(undefined));
+    box.show();
+  });
+  box.dispose();
+  return picked?.value || undefined;
+}
+
 async function runSearch(scope: Session['scope']): Promise<void> {
   const cfg = vscode.workspace.getConfiguration('npadSearch');
   const editor = vscode.window.activeTextEditor;
   const sel = editor ? editor.document.getText(editor.selection) : '';
-  const pattern = await vscode.window.showInputBox({
-    title: scope === 'current' ? '在当前文档搜索' : scope === 'open' ? '在所有打开文档搜索' : '在工作区搜索',
-    prompt: '文本或正则表达式（回车后选择选项）',
-    value: sel.length > 0 && sel.length < 120 && !sel.includes('\n') ? sel : '',
-  });
+  const scopeTitle = scope === 'current' ? '在当前文档搜索' : scope === 'open' ? '在所有打开文档搜索' : '在工作区搜索';
+  const pattern = await askPattern(scopeTitle,
+    sel.length > 0 && sel.length < 120 && !sel.includes('\n') ? sel : '');
   if (!pattern) { return; }
+  pushHistory(pattern);
   const flags = await askFlags(cfg.get('regex', false), cfg.get('caseSensitive', false), cfg.get('wholeWord', false));
   if (!flags) { return; }
   const [regex, cs, ww] = flags;
@@ -273,14 +330,14 @@ function persist(): void {
 
 async function filterToDocument(s: Session): Promise<void> {
   const lines: string[] = [];
-  const map: { uri: string; line: number }[] = [];
+  const map: { uri: string; line: number; col: number; len: number }[] = [];
   let lastUri = '', lastLine = -1;
   for (const m of s.matches) {
     if (m.uri === lastUri && m.line === lastLine) { continue; }
     lastUri = m.uri; lastLine = m.line;
     const name = path.basename(vscode.Uri.parse(m.uri).fsPath);
     lines.push(`${name}:${m.line + 1}  ${m.preview}`);
-    map.push({ uri: m.uri, line: m.line });
+    map.push({ uri: m.uri, line: m.line, col: m.col, len: m.len });
   }
   const doc = await vscode.workspace.openTextDocument({ language: 'log', content: lines.join('\n') });
   filterMaps.set(doc.uri.toString(), map);
@@ -294,7 +351,7 @@ class FilterLinks implements vscode.DocumentLinkProvider {
     if (!map) { return []; }
     const links: vscode.DocumentLink[] = [];
     for (let i = 0; i < map.length && i < doc.lineCount; i++) {
-      const arg = encodeURIComponent(JSON.stringify([map[i].uri, map[i].line]));
+      const arg = encodeURIComponent(JSON.stringify([map[i].uri, map[i].line, map[i].col, map[i].len]));
       links.push(new vscode.DocumentLink(new vscode.Range(i, 0, i, doc.lineAt(i).text.length),
         vscode.Uri.parse(`command:npad.jumpToSource?${arg}`)));
     }
@@ -302,13 +359,15 @@ class FilterLinks implements vscode.DocumentLinkProvider {
   }
 }
 
-async function jumpToSource(uriStr: string, line: number): Promise<void> {
+async function jumpToSource(uriStr: string, line: number, col?: number, len?: number): Promise<void> {
   const doc = await openDoc(uriStr);
   if (!doc) { void vscode.window.showWarningMessage('源文档已不可访问'); return; }
   const editor = await vscode.window.showTextDocument(doc, vscode.ViewColumn.One);
-  const pos = new vscode.Position(line, 0);
-  editor.selection = new vscode.Selection(pos, pos);
-  editor.revealRange(new vscode.Range(pos, pos), vscode.TextEditorRevealType.InCenter);
+  const start = new vscode.Position(line, Math.max(0, col ?? 0));
+  const end = new vscode.Position(line, Math.max(0, (col ?? 0) + (len ?? 0)));
+  // 有匹配长度时选中匹配片段（可见高亮），否则仅定位行
+  editor.selection = len ? new vscode.Selection(start, end) : new vscode.Selection(start, start);
+  editor.revealRange(new vscode.Range(start, start), vscode.TextEditorRevealType.InCenter);
 }
 
 // ---------- 装饰 ----------
@@ -423,9 +482,12 @@ class SessionTree implements vscode.TreeDataProvider<Node> {
       return t;
     }
     const name = path.basename(vscode.Uri.parse(n.m.uri).fsPath);
-    // 树节点单行是 VS Code 平台限制；完整内容看 tooltip 或"打开完整结果"
-    const t = new vscode.TreeItem(`${name}:${n.m.line + 1}  ${n.m.preview.slice(0, 200)}`);
-    t.command = { command: 'npad.jumpToSource', title: 'jump', arguments: [n.m.uri, n.m.line] };
+    // 树节点单行是 VS Code 平台限制；标签取"以匹配点为中心"的窗口，
+    // 完整内容看 tooltip 或"打开完整结果"
+    const p = n.m.preview, c = n.m.col;
+    const win = c > 60 ? `…${p.slice(c - 60, c + 140)}` : p.slice(0, 200);
+    const t = new vscode.TreeItem(`${name}:${n.m.line + 1}  ${win}`);
+    t.command = { command: 'npad.jumpToSource', title: 'jump', arguments: [n.m.uri, n.m.line, n.m.col, n.m.len] };
     t.tooltip = new vscode.MarkdownString(
       `**${name}:${n.m.line + 1}**\n\n\`${n.m.preview.replace(/`/g, "'")}\`\n\n点击跳回原文 · 会话右键「打开完整结果」看全文`);
     return t;
