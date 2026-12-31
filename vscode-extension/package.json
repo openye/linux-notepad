@@ -2,81 +2,271 @@
   "name": "npad-search",
   "displayName": "NPAD Search — 会话累积搜索",
   "description": "Accumulating search sessions, per-capture-group colors, custom word highlights and filter views (Linux Notepad search experience inside VS Code)",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "publisher": "openye",
   "license": "GPL-3.0-only",
-  "repository": { "url": "https://github.com/openye/linux-notepad" },
-  "engines": { "vscode": "^1.85.0" },
-  "categories": ["Other"],
-  "keywords": ["search", "regex", "log", "highlight", "session"],
+  "repository": {
+    "url": "https://github.com/openye/linux-notepad"
+  },
+  "engines": {
+    "vscode": "^1.85.0"
+  },
+  "categories": [
+    "Other"
+  ],
+  "keywords": [
+    "search",
+    "regex",
+    "log",
+    "highlight",
+    "session"
+  ],
   "main": "./out/extension.js",
-  "activationEvents": ["onStartupFinished"],
+  "activationEvents": [
+    "onStartupFinished"
+  ],
   "contributes": {
     "viewsContainers": {
       "activitybar": [
-        { "id": "npad-search", "title": "NPAD Search", "icon": "media/search.svg" }
+        {
+          "id": "npad-search",
+          "title": "NPAD Search",
+          "icon": "media/search.svg"
+        }
       ]
     },
     "views": {
       "npad-search": [
-        { "id": "npadSearch.sessions", "name": "搜索会话" }
+        {
+          "id": "npadSearch.sessions",
+          "name": "搜索会话"
+        }
       ]
     },
     "commands": [
-      { "command": "npad.searchCurrent", "title": "NPAD: 在当前文档搜索" },
-      { "command": "npad.searchOpenDocs", "title": "NPAD: 在所有打开文档搜索" },
-      { "command": "npad.searchWorkspace", "title": "NPAD: 在工作区搜索" },
-      { "command": "npad.filterToDocument", "title": "NPAD: 过滤结果到新文档" },
-      { "command": "npad.rerunSession", "title": "NPAD: 重跑此会话" },
-      { "command": "npad.refilterSession", "title": "NPAD: 用正则再过滤此会话" },
-      { "command": "npad.deleteSession", "title": "NPAD: 删除此会话" },
-      { "command": "npad.clearSessions", "title": "NPAD: 清除所有会话" },
-      { "command": "npad.highlightWordSelection", "title": "NPAD: 高亮选中词(可选颜色)" },
-      { "command": "npad.clearWordHighlights", "title": "NPAD: 清除词高亮" },
-      { "command": "npad.jumpToSource", "title": "NPAD: 跳回原文" }
+      {
+        "command": "npad.searchCurrent",
+        "title": "NPAD: 在当前文档搜索"
+      },
+      {
+        "command": "npad.searchOpenDocs",
+        "title": "NPAD: 在所有打开文档搜索"
+      },
+      {
+        "command": "npad.searchWorkspace",
+        "title": "NPAD: 在工作区搜索"
+      },
+      {
+        "command": "npad.filterToDocument",
+        "title": "NPAD: 打开完整结果（不截断，可跳回）",
+        "icon": "$(output)"
+      },
+      {
+        "command": "npad.rerunSession",
+        "title": "NPAD: 重跑此会话",
+        "icon": "$(refresh)"
+      },
+      {
+        "command": "npad.refilterSession",
+        "title": "NPAD: 用正则再过滤此会话"
+      },
+      {
+        "command": "npad.deleteSession",
+        "title": "NPAD: 删除此会话"
+      },
+      {
+        "command": "npad.clearSessions",
+        "title": "NPAD: 清除所有会话",
+        "icon": "$(trash)"
+      },
+      {
+        "command": "npad.highlightWordSelection",
+        "title": "NPAD: 高亮选中词(可选颜色)"
+      },
+      {
+        "command": "npad.clearWordHighlights",
+        "title": "NPAD: 清除词高亮"
+      },
+      {
+        "command": "npad.jumpToSource",
+        "title": "NPAD: 跳回原文"
+      }
     ],
     "menus": {
+      "view/title": [
+        { "command": "npad.clearSessions", "when": "view == npadSearch.sessions", "group": "navigation" }
+      ],
       "view/item/context": [
-        { "command": "npad.rerunSession", "when": "view == npadSearch.sessions && viewItem == session", "group": "inline" },
-        { "command": "npad.refilterSession", "when": "view == npadSearch.sessions && viewItem == session" },
-        { "command": "npad.filterToDocument", "when": "view == npadSearch.sessions && viewItem == session" },
-        { "command": "npad.deleteSession", "when": "view == npadSearch.sessions && viewItem == session" },
-        { "command": "npad.clearSessions", "when": "view == npadSearch.sessions && viewItem == root" }
+        {
+          "command": "npad.rerunSession",
+          "when": "view == npadSearch.sessions && viewItem == session",
+          "group": "inline"
+        },
+        {
+          "command": "npad.refilterSession",
+          "when": "view == npadSearch.sessions && viewItem == session"
+        },
+        {
+          "command": "npad.filterToDocument",
+          "when": "view == npadSearch.sessions && viewItem == session"
+        },
+        {
+          "command": "npad.deleteSession",
+          "when": "view == npadSearch.sessions && viewItem == session"
+        },
+        {
+          "command": "npad.clearSessions",
+          "when": "view == npadSearch.sessions && viewItem == root"
+        }
       ],
       "editor/context": [
-        { "command": "npad.highlightWordSelection", "when": "editorHasSelection", "group": "1_npad" },
-        { "command": "npad.searchCurrent", "when": "editorHasSelection", "group": "1_npad" }
+        {
+          "command": "npad.highlightWordSelection",
+          "when": "editorHasSelection",
+          "group": "1_npad"
+        },
+        {
+          "command": "npad.searchCurrent",
+          "when": "editorHasSelection",
+          "group": "1_npad"
+        }
       ]
     },
     "keybindings": [
-      { "command": "npad.searchCurrent", "key": "ctrl+alt+f", "mac": "cmd+alt+f" },
-      { "command": "npad.searchOpenDocs", "key": "ctrl+alt+shift+f", "mac": "cmd+alt+shift+f" }
+      {
+        "command": "npad.searchCurrent",
+        "key": "ctrl+alt+f",
+        "mac": "cmd+alt+f"
+      },
+      {
+        "command": "npad.searchOpenDocs",
+        "key": "ctrl+alt+shift+f",
+        "mac": "cmd+alt+shift+f"
+      }
     ],
     "configuration": {
       "title": "NPAD Search",
       "properties": {
         "npadSearch.highlightSelection": {
-          "type": "boolean", "default": true,
+          "type": "boolean",
+          "default": true,
           "description": "选中单词时即时高亮全部相同词（淡蓝）"
         },
-        "npadSearch.regex": { "type": "boolean", "default": false, "description": "上次搜索是否使用正则（粘性）" },
-        "npadSearch.caseSensitive": { "type": "boolean", "default": false },
-        "npadSearch.wholeWord": { "type": "boolean", "default": false },
-        "npadSearch.maxResults": { "type": "number", "default": 20000 },
-        "npadSearch.workspaceMaxFileMB": { "type": "number", "default": 20, "description": "工作区搜索跳过大文件(MB)" }
+        "npadSearch.regex": {
+          "type": "boolean",
+          "default": false,
+          "description": "上次搜索是否使用正则（粘性）"
+        },
+        "npadSearch.caseSensitive": {
+          "type": "boolean",
+          "default": false
+        },
+        "npadSearch.wholeWord": {
+          "type": "boolean",
+          "default": false
+        },
+        "npadSearch.maxResults": {
+          "type": "number",
+          "default": 20000
+        },
+        "npadSearch.workspaceMaxFileMB": {
+          "type": "number",
+          "default": 20,
+          "description": "工作区搜索跳过大文件(MB)"
+        }
       }
     },
     "colors": [
-      { "id": "npadSearch.group1", "description": "捕获组1高亮", "defaults": { "light": "#f0787855", "dark": "#f0787855", "highContrast": "#f0787888" } },
-      { "id": "npadSearch.group2", "description": "捕获组2高亮", "defaults": { "light": "#f5aa5a55", "dark": "#f5aa5a55", "highContrast": "#f5aa5a88" } },
-      { "id": "npadSearch.group3", "description": "捕获组3高亮", "defaults": { "light": "#fadc6455", "dark": "#fadc6455", "highContrast": "#fadc6488" } },
-      { "id": "npadSearch.group4", "description": "捕获组4高亮", "defaults": { "light": "#8cdc8c55", "dark": "#8cdc8c55", "highContrast": "#8cdc8c88" } },
-      { "id": "npadSearch.group5", "description": "捕获组5高亮", "defaults": { "light": "#78d7dc55", "dark": "#78d7dc55", "highContrast": "#78d7dc88" } },
-      { "id": "npadSearch.group6", "description": "捕获组6高亮", "defaults": { "light": "#82aafa55", "dark": "#82aafa55", "highContrast": "#82aafa88" } },
-      { "id": "npadSearch.group7", "description": "捕获组7高亮", "defaults": { "light": "#be8cf055", "dark": "#be8cf055", "highContrast": "#be8cf088" } },
-      { "id": "npadSearch.group8", "description": "捕获组8高亮", "defaults": { "light": "#f58cc855", "dark": "#f58cc855", "highContrast": "#f58cc888" } },
-      { "id": "npadSearch.group9", "description": "捕获组9高亮", "defaults": { "light": "#aaaaaa55", "dark": "#aaaaaa55", "highContrast": "#aaaaaa88" } },
-      { "id": "npadSearch.selection", "description": "选中词即时高亮", "defaults": { "light": "#8cbeff70", "dark": "#8cbeff70", "highContrast": "#8cbeff99" } }
+      {
+        "id": "npadSearch.group1",
+        "description": "捕获组1高亮",
+        "defaults": {
+          "light": "#f0787855",
+          "dark": "#f0787855",
+          "highContrast": "#f0787888"
+        }
+      },
+      {
+        "id": "npadSearch.group2",
+        "description": "捕获组2高亮",
+        "defaults": {
+          "light": "#f5aa5a55",
+          "dark": "#f5aa5a55",
+          "highContrast": "#f5aa5a88"
+        }
+      },
+      {
+        "id": "npadSearch.group3",
+        "description": "捕获组3高亮",
+        "defaults": {
+          "light": "#fadc6455",
+          "dark": "#fadc6455",
+          "highContrast": "#fadc6488"
+        }
+      },
+      {
+        "id": "npadSearch.group4",
+        "description": "捕获组4高亮",
+        "defaults": {
+          "light": "#8cdc8c55",
+          "dark": "#8cdc8c55",
+          "highContrast": "#8cdc8c88"
+        }
+      },
+      {
+        "id": "npadSearch.group5",
+        "description": "捕获组5高亮",
+        "defaults": {
+          "light": "#78d7dc55",
+          "dark": "#78d7dc55",
+          "highContrast": "#78d7dc88"
+        }
+      },
+      {
+        "id": "npadSearch.group6",
+        "description": "捕获组6高亮",
+        "defaults": {
+          "light": "#82aafa55",
+          "dark": "#82aafa55",
+          "highContrast": "#82aafa88"
+        }
+      },
+      {
+        "id": "npadSearch.group7",
+        "description": "捕获组7高亮",
+        "defaults": {
+          "light": "#be8cf055",
+          "dark": "#be8cf055",
+          "highContrast": "#be8cf088"
+        }
+      },
+      {
+        "id": "npadSearch.group8",
+        "description": "捕获组8高亮",
+        "defaults": {
+          "light": "#f58cc855",
+          "dark": "#f58cc855",
+          "highContrast": "#f58cc888"
+        }
+      },
+      {
+        "id": "npadSearch.group9",
+        "description": "捕获组9高亮",
+        "defaults": {
+          "light": "#aaaaaa55",
+          "dark": "#aaaaaa55",
+          "highContrast": "#aaaaaa88"
+        }
+      },
+      {
+        "id": "npadSearch.selection",
+        "description": "选中词即时高亮",
+        "defaults": {
+          "light": "#8cbeff70",
+          "dark": "#8cbeff70",
+          "highContrast": "#8cbeff99"
+        }
+      }
     ]
   },
   "scripts": {

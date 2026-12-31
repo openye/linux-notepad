@@ -423,9 +423,11 @@ class SessionTree implements vscode.TreeDataProvider<Node> {
       return t;
     }
     const name = path.basename(vscode.Uri.parse(n.m.uri).fsPath);
-    const t = new vscode.TreeItem(`${name}:${n.m.line + 1}  ${n.m.preview.slice(0, 120)}`);
+    // 树节点单行是 VS Code 平台限制；完整内容看 tooltip 或"打开完整结果"
+    const t = new vscode.TreeItem(`${name}:${n.m.line + 1}  ${n.m.preview.slice(0, 200)}`);
     t.command = { command: 'npad.jumpToSource', title: 'jump', arguments: [n.m.uri, n.m.line] };
-    t.tooltip = n.m.preview;
+    t.tooltip = new vscode.MarkdownString(
+      `**${name}:${n.m.line + 1}**\n\n\`${n.m.preview.replace(/`/g, "'")}\`\n\n点击跳回原文 · 会话右键「打开完整结果」看全文`);
     return t;
   }
   getChildren(n?: Node): Node[] {
