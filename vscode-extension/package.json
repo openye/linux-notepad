@@ -2,7 +2,7 @@
   "name": "npad-search",
   "displayName": "NPAD Search — 会话累积搜索",
   "description": "Accumulating search sessions, per-capture-group colors, custom word highlights and filter views (Linux Notepad search experience inside VS Code)",
-  "version": "0.1.6",
+  "version": "0.1.7",
   "publisher": "openye",
   "license": "GPL-3.0-only",
   "repository": {
@@ -76,7 +76,7 @@
       },
       {
         "command": "npad.clearSessions",
-        "title": "NPAD: 清除所有会话",
+        "title": "NPAD: 清除所有搜索会话",
         "icon": "$(trash)"
       },
       {
@@ -93,7 +93,8 @@
       },
       {
         "command": "npad.clearSearchHistory",
-        "title": "NPAD: 清除搜索历史（下拉记录）"
+        "title": "NPAD: 清除搜索历史（关键词下拉）",
+        "icon": "$(clear-all)"
       },
       {
         "command": "npad.enableWheelZoom",
@@ -102,7 +103,16 @@
     ],
     "menus": {
       "view/title": [
-        { "command": "npad.clearSessions", "when": "view == npadSearch.sessions", "group": "navigation" }
+        {
+          "command": "npad.clearSearchHistory",
+          "when": "view == npadSearch.sessions",
+          "group": "navigation@1"
+        },
+        {
+          "command": "npad.clearSessions",
+          "when": "view == npadSearch.sessions",
+          "group": "navigation@2"
+        }
       ],
       "view/item/context": [
         {
@@ -129,6 +139,10 @@
         {
           "command": "npad.clearSearchHistory",
           "when": "view == npadSearch.sessions && viewItem == root"
+        },
+        {
+          "command": "npad.clearSearchHistory",
+          "when": "view == npadSearch.sessions && viewItem == session"
         }
       ],
       "editor/context": [
