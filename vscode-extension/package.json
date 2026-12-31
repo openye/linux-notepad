@@ -2,7 +2,7 @@
   "name": "npad-search",
   "displayName": "NPAD Search — 会话累积搜索",
   "description": "Accumulating search sessions, per-capture-group colors, custom word highlights and filter views (Linux Notepad search experience inside VS Code)",
-  "version": "0.1.7",
+  "version": "0.1.8",
   "publisher": "openye",
   "license": "GPL-3.0-only",
   "repository": {

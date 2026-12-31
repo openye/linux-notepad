@@ -310,14 +310,16 @@ async function refilter(s: Session): Promise<void> {
 }
 
 function deleteSession(s: Session): void {
-  sessions = sessions.filter((x) => x.id !== s.id);
+  // 原地修改：SessionTree 持有同一数组引用，重新赋值会导致树不更新
+  const idx = sessions.findIndex((x) => x.id === s.id);
+  if (idx >= 0) { sessions.splice(idx, 1); }
   persist(); tree.refresh(); redrawDecorations();
 }
 
 function clearSessions(): void {
   if (sessions.length === 0) { return; }
   void vscode.window.showWarningMessage(`清除全部 ${sessions.length} 个搜索会话？`, '清除').then((r) => {
-    if (r === '清除') { sessions = []; persist(); tree.refresh(); redrawDecorations(); }
+    if (r === '清除') { sessions.length = 0; persist(); tree.refresh(); redrawDecorations(); }
   });
 }
 
