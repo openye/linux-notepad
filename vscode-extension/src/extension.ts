@@ -359,9 +359,50 @@ class FilterLinks implements vscode.DocumentLinkProvider {
   }
 }
 
-let jumpFlashType: vscode.TextEditorDecorationType | undefined;
+let jumpFlashStrong: vscode.TextEditorDecorationType | undefined;
+let jumpFlashWeak: vscode.TextEditorDecorationType | undefined;
 let jumpSuppressUntil = 0;
-let jumpFlashTimer: ReturnType<typeof setTimeout> | undefined;
+let jumpPulseTimer: ReturnType<typeof setInterval> | undefined;
+let jumpClearTimer: ReturnType<typeof setTimeout> | undefined;
+
+function ensureFlashTypes(): void {
+  if (jumpFlashStrong) { return; }
+  jumpFlashStrong = vscode.window.createTextEditorDecorationType({
+    isWholeLine: true,
+    backgroundColor: new vscode.ThemeColor('npadSearch.group3'),
+  });
+  jumpFlashWeak = vscode.window.createTextEditorDecorationType({
+    isWholeLine: true,
+    backgroundColor: new vscode.ThemeColor('npadSearch.group6'),
+  });
+}
+
+/** 整行闪烁脉冲：强弱交替 4 轮后淡出清除 */
+function flashLine(editor: vscode.TextEditor, range: vscode.Range): void {
+  ensureFlashTypes();
+  if (jumpPulseTimer) { clearInterval(jumpPulseTimer); }
+  if (jumpClearTimer) { clearTimeout(jumpClearTimer); }
+  let toggle = 0;
+  editor.setDecorations(jumpFlashStrong!, [range]);
+  editor.setDecorations(jumpFlashWeak!, []);
+  jumpPulseTimer = setInterval(() => {
+    toggle++;
+    if (toggle % 2 === 0) {
+      editor.setDecorations(jumpFlashStrong!, [range]);
+      editor.setDecorations(jumpFlashWeak!, []);
+    } else {
+      editor.setDecorations(jumpFlashStrong!, []);
+      editor.setDecorations(jumpFlashWeak!, [range]);
+    }
+    if (toggle >= 8) {
+      if (jumpPulseTimer) { clearInterval(jumpPulseTimer); jumpPulseTimer = undefined; }
+      jumpClearTimer = setTimeout(() => {
+        editor.setDecorations(jumpFlashStrong!, []);
+        editor.setDecorations(jumpFlashWeak!, []);
+      }, 700);
+    }
+  }, 260);
+}
 
 async function jumpToSource(uriStr: string, line: number, col?: number, len?: number): Promise<void> {
   const doc = await openDoc(uriStr);
@@ -375,18 +416,8 @@ async function jumpToSource(uriStr: string, line: number, col?: number, len?: nu
   // 有匹配长度时选中匹配片段，否则仅定位行
   editor.selection = len ? new vscode.Selection(start, end) : new vscode.Selection(start, start);
   const range = new vscode.Range(start, end);
-  // 独立的目标闪烁标记（2.5 秒），大文件上比原生选区更易辨认
-  if (!jumpFlashType) {
-    jumpFlashType = vscode.window.createTextEditorDecorationType({
-      backgroundColor: new vscode.ThemeColor('npadSearch.group3'),
-      border: '2px solid',
-      borderColor: new vscode.ThemeColor('npadSearch.group2'),
-      borderRadius: '3px',
-    });
-  }
-  editor.setDecorations(jumpFlashType, [range]);
-  if (jumpFlashTimer) { clearTimeout(jumpFlashTimer); }
-  jumpFlashTimer = setTimeout(() => { jumpFlashType?.dispose(); jumpFlashType = undefined; }, 2500);
+  // 整行闪烁脉冲（强弱交替 4 轮后淡出），大文件上比原生选区更易辨认
+  flashLine(editor, new vscode.Range(line, 0, line, 0));
   // 大文件布局未完成时单次 reveal 会失败：立即 + 延迟双滚动
   editor.revealRange(range, vscode.TextEditorRevealType.InCenter);
   setTimeout(() => { editor.revealRange(range, vscode.TextEditorRevealType.InCenter); }, 120);
