@@ -65,9 +65,9 @@ export function activate(context: vscode.ExtensionContext): void {
   const reg = (name: string, fn: (...a: any[]) => unknown) =>
     context.subscriptions.push(vscode.commands.registerCommand(name, fn));
 
-  reg('npad.searchCurrent', () => runSearch('current'));
-  reg('npad.searchOpenDocs', () => runSearch('open'));
-  reg('npad.searchWorkspace', () => runSearch('workspace'));
+  reg('npad.searchCurrent', () => { void guard(() => runSearch('current')); return undefined; });
+  reg('npad.searchOpenDocs', () => { void guard(() => runSearch('open')); return undefined; });
+  reg('npad.searchWorkspace', () => { void guard(() => runSearch('workspace')); return undefined; });
   reg('npad.clearSessions', () => { clearSessions(); return undefined; });
   reg('npad.rerunSession', (n?: Node) => { withSession(n, rerun); return undefined; });
   reg('npad.refilterSession', (n?: Node) => { withSession(n, refilter); return undefined; });
@@ -95,14 +95,34 @@ export function deactivate(): void {
 
 // ---------- 搜索 ----------
 
+// 命令兜底：任何异常都以 NPAD 前缀报出，便于定位归属
+async function guard(fn: () => Promise<unknown>): Promise<void> {
+  try { await fn(); }
+  catch (e) {
+    const msg = e instanceof Error ? `${e.name}: ${e.message}` : String(e);
+    void vscode.window.showErrorMessage(`NPAD 搜索异常: ${msg}`);
+  }
+}
+
 function buildRegex(pattern: string, regex: boolean, cs: boolean, ww: boolean): RegExp | undefined {
   let src = regex ? pattern : pattern.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   if (ww) { src = `\\b(?:${src})\\b`; }
-  const base = 'g' + (cs ? '' : 'i');
-  // d = hasIndices（捕获组精确区间）；个别运行时不支持时自动降级，
-  // 组着色退化为整匹配着色，但搜索本身绝不失败
-  try { return new RegExp(src, base + 'd'); } catch { /* fall through */ }
-  try { return new RegExp(src, base); } catch { return undefined; }
+  // 刻意不使用 d(hasIndices) 标志：个别 VS Code 运行时会拒绝它。
+  // 捕获组区间由 collect() 回查计算，兼容性最好。
+  try { return new RegExp(src, 'g' + (cs ? '' : 'i')); } catch { return undefined; }
+}
+
+/** 无 d 标志时回查捕获组位置：从整匹配起点开始定位第 g 组文本 */
+function groupRangeAt(line: string, matchStart: number, groupText: string | undefined,
+                      cs: boolean): GroupRange | undefined {
+  if (!groupText) { return undefined; }
+  if (cs) {
+    const at = line.indexOf(groupText, matchStart);
+    return at >= 0 ? { c: at, l: groupText.length } : undefined;
+  }
+  const lower = line.toLowerCase();
+  const at = lower.indexOf(groupText.toLowerCase(), matchStart);
+  return at >= 0 ? { c: at, l: groupText.length } : undefined;
 }
 
 async function askFlags(regex: boolean, cs: boolean, ww: boolean): Promise<[boolean, boolean, boolean] | undefined> {
@@ -120,6 +140,7 @@ async function askFlags(regex: boolean, cs: boolean, ww: boolean): Promise<[bool
 }
 
 function collect(doc: vscode.TextDocument, re: RegExp, out: SessionMatch[], max: number): boolean {
+  const cs = !re.flags.includes('i');
   const lines = doc.getText().split('\n');
   for (let ln = 0; ln < lines.length; ln++) {
     const line = lines[ln];
@@ -128,10 +149,9 @@ function collect(doc: vscode.TextDocument, re: RegExp, out: SessionMatch[], max:
     while ((m = re.exec(line)) !== null) {
       if (m[0].length === 0) { re.lastIndex++; continue; }
       const groups: GroupRange[] = [];
-      if (m.indices) {
-        for (let g = 1; g < m.length; g++) {
-          if (m[g] !== undefined) { groups.push({ c: m.indices[g][0], l: m.indices[g][1] }); }
-        }
+      for (let g = 1; g < m.length; g++) {
+        const gr = groupRangeAt(line, m.index, m[g], cs);
+        if (gr) { groups.push(gr); }
       }
       out.push({ uri: doc.uri.toString(), line: ln, col: m.index, len: m[0].length,
         preview: line.slice(0, PREVIEW_LEN), groups });
@@ -156,10 +176,7 @@ async function runSearch(scope: Session['scope']): Promise<void> {
   const [regex, cs, ww] = flags;
   void cfg.update('regex', regex, vscode.ConfigurationTarget.Workspace);
   const re = buildRegex(pattern, regex, cs, ww);
-  if (!re) { void vscode.window.showErrorMessage(`正则无效: ${pattern}`); return; }
-  if (!re.hasIndices) {
-    void vscode.window.setStatusBarMessage('NPAD: 当前环境不支持捕获组区间，按组着色退化为整匹配着色', 5000);
-  }
+  if (!re) { void vscode.window.showErrorMessage(`NPAD: 正则无效: ${pattern}`); return; }
 
   const max = cfg.get('maxResults', 20000);
   const matches: SessionMatch[] = [];
