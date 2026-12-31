@@ -28,7 +28,7 @@ interface Session {
 type Node = { kind: 'root' } | { kind: 'session'; s: Session } | { kind: 'match'; s: Session; m: SessionMatch };
 
 const GROUP_COLORS = 9;
-const PREVIEW_LEN = 400;
+const PREVIEW_LEN = 2000;
 
 // ---------- 状态 ----------
 
@@ -76,6 +76,7 @@ export function activate(context: vscode.ExtensionContext): void {
   reg('npad.refilterSession', (n?: Node) => { withSession(n, refilter); return undefined; });
   reg('npad.deleteSession', (n?: Node) => { withSession(n, deleteSession); return undefined; });
   reg('npad.filterToDocument', (n?: Node) => { withSession(n, (s) => { void filterToDocument(s); }); return undefined; });
+  reg('npad.exportSession', (n?: Node) => { withSession(n, (s) => { void exportSession(s); }); return undefined; });
   reg('npad.highlightWordSelection', () => { void highlightWordSelection(); return undefined; });
   reg('npad.clearWordHighlights', () => { clearWordHighlights(); return undefined; });
   reg('npad.jumpToSource', (uriStr: string, line: number, col?: number, len?: number) => { void jumpToSource(uriStr, line, col, len); return undefined; });
@@ -323,6 +324,46 @@ function clearSessions(): void {
   });
 }
 
+// ---- 导出结果到文件（log / csv，不截断） ----
+
+async function exportSession(s: Session): Promise<void> {
+  const ws = vscode.workspace.workspaceFolders?.[0];
+  const safe = s.pattern.replace(/[^\w.-]+/g, '_').slice(0, 40) || 'search';
+  const target = await vscode.window.showSaveDialog({
+    title: `导出「${s.pattern}」的 ${s.matches.length} 条结果`,
+    defaultUri: (ws ? ws.uri : vscode.Uri.file(require('os').homedir()))
+      .with({ path: `${ws ? '' : 'npad-'}${safe}-${Date.now()}` }),
+    filters: { '日志文本 (*.log)': ['log', 'txt'], 'CSV (*.csv)': ['csv'] },
+  });
+  if (!target) { return; }
+  const isCsv = target.fsPath.toLowerCase().endsWith('.csv');
+  const esc = (x: string) => `"${x.replace(/"/g, '""')}"`;
+  const lines: string[] = isCsv
+    ? ['file,line,col,length,preview']
+    : [`# NPAD export  pattern=${s.pattern}  matches=${s.matches.length}  ${new Date().toISOString()}`];
+  for (const m of s.matches) {
+    const file = vscode.Uri.parse(m.uri).fsPath;
+    if (isCsv) {
+      lines.push([esc(path.basename(file)), m.line + 1, m.col + 1, m.len, esc(m.preview)].join(','));
+    } else {
+      lines.push(`${path.basename(file)}:${m.line + 1}:${m.col + 1}  ${m.preview}`);
+    }
+  }
+  try {
+    fs.writeFileSync(target.fsPath, lines.join('\n') + '\n', 'utf8');
+    const open = '打开';
+    void vscode.window.showInformationMessage(
+      `NPAD: 已导出 ${s.matches.length} 条到 ${path.basename(target.fsPath)}`, open).then((r) => {
+        if (r === open) {
+          void vscode.workspace.openTextDocument(target).then((d) =>
+            vscode.window.showTextDocument(d, vscode.ViewColumn.One));
+        }
+      });
+  } catch (e) {
+    void vscode.window.showErrorMessage(`NPAD: 导出失败 ${e instanceof Error ? e.message : e}`);
+  }
+}
+
 function persist(): void {
   void ctx.workspaceState.update('sessions',
     sessions.slice(0, 50).map((s) => ({ ...s, matches: s.matches.slice(0, 5000) })));
@@ -343,7 +384,12 @@ async function filterToDocument(s: Session): Promise<void> {
   }
   const doc = await vscode.workspace.openTextDocument({ language: 'log', content: lines.join('\n') });
   filterMaps.set(doc.uri.toString(), map);
-  await vscode.window.showTextDocument(doc, vscode.ViewColumn.Beside);
+  const ed = await vscode.window.showTextDocument(doc, vscode.ViewColumn.Beside);
+  // 长行自动换行：wordWrap 是配置项而非编辑器选项，用切换命令（已是 on 则跳过）
+  const wrapNow = vscode.workspace.getConfiguration('editor', ed.document.uri).get<string>('wordWrap', 'off');
+  if (wrapNow !== 'on') {
+    await vscode.commands.executeCommand('editor.action.toggleWordWrap');
+  }
   void vscode.window.setStatusBarMessage('NPAD: 点击每行链接可跳回原文（Ctrl+点击）', 6000);
 }
 
